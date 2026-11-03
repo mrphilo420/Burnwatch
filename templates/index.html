@@ -16,15 +16,32 @@
       <span class="nav-name">Burnwatch</span>
     </a>
     <div class="tab-bar" role="tablist" aria-label="Sections">
-      <button class="tab active" data-tab="screen" type="button">Screen</button>
-      <button class="tab" data-tab="bench" type="button">Benchmark</button>
-      <button class="tab" data-tab="how" type="button">How it works</button>
-      <button class="tab" data-tab="faq" type="button">FAQ</button>
+      <button class="tab active" data-tab="screen" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        Screen</button>
+      <button class="tab" data-tab="bench" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+        Benchmark</button>
+      <button class="tab" data-tab="history" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2M3 3l3 3"/></svg>
+        History</button>
+      <button class="tab" data-tab="how" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h8"/></svg>
+        How it works</button>
+      <button class="tab" data-tab="faq" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.5"/><circle cx="12" cy="17.5" r=".6" fill="currentColor" stroke="none"/></svg>
+        FAQ</button>
     </div>
     <div class="sidebar-actions">
-      <button class="btn btn-primary" id="btn-detect-nav" type="button">Screen</button>
-      <button class="btn btn-secondary" id="btn-settings" type="button">Settings</button>
-      <button class="btn btn-secondary" id="btn-tour" type="button">Take the tour</button>
+      <button class="btn btn-primary" id="btn-detect-nav" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
+        Screen</button>
+      <button class="btn btn-secondary" id="btn-settings" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        Settings</button>
+      <button class="btn btn-secondary" id="btn-tour" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+        Take the tour</button>
     </div>
     <div class="nav-status" id="nav-status">calibration <b id="nav-cal">…</b></div>
     <span class="sub-nav-chip" id="subnav-chip">…</span>
@@ -54,8 +71,12 @@
         <li><b>3</b><span>Click “Screen” and review the results</span></li>
       </ol>
       <div class="input-tabs">
-        <button class="input-tab active" data-input="text" type="button">Paste text</button>
-        <button class="input-tab" data-input="file" type="button">Upload file</button>
+        <button class="input-tab active" data-input="text" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+          Paste text</button>
+        <button class="input-tab" data-input="file" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+          Upload file</button>
       </div>
 
       <div class="input-panel" id="input-panel-text">
@@ -64,6 +85,10 @@
           <div class="input-meta">
             <span id="word-count">0 words</span>
             <span class="caption muted-light">After pasting, choose model and strictness below, then click Screen.</span>
+            <button class="btn-link input-clear" id="btn-sample-text" type="button">Load sample</button>
+            <button class="btn-link input-clear" id="btn-clear-text" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              Clear</button>
           </div>
         </div>
       </div>
@@ -115,23 +140,26 @@
         <h2 class="display-md">Screen the document</h2>
 
       </header>
-      <div class="param-group" style="margin-top:40px">
-        <h3>Scoring model</h3>
-        <div class="chip-grid" data-group="model" id="model-chips"></div>
-        <p class="caption muted-light" id="model-hint">…</p>
-      </div>
-      <div class="param-group" style="margin-top:32px">
-        <h3>Detector family</h3>
-        <div class="chip-grid" data-group="bino">
-          <button class="chip selected" data-value="0">likelihood · rank · log-rank</button>
-          <button class="chip" data-value="1">+ contrasting model (Binoculars-style)</button>
+      <details class="advanced-controls" id="advanced-controls">
+        <summary>Advanced settings</summary>
+        <div class="param-group" style="margin-top:20px">
+          <h3>Scoring model</h3>
+          <div class="chip-grid" data-group="model" id="model-chips"></div>
+          <p class="caption muted-light" id="model-hint">…</p>
         </div>
-        <div class="chip-grid" data-group="fast" style="margin-top:12px">
-          <button class="chip selected" data-value="0">curvature off</button>
-          <button class="chip" data-value="1">+ Fast-DetectGPT curvature</button>
+        <div class="param-group" style="margin-top:24px">
+          <h3>Detector family</h3>
+          <div class="chip-grid" data-group="bino">
+            <button class="chip selected" data-value="0">likelihood · rank · log-rank</button>
+            <button class="chip" data-value="1">+ contrasting model (Binoculars-style)</button>
+          </div>
+          <div class="chip-grid" data-group="fast" style="margin-top:12px">
+            <button class="chip selected" data-value="0">curvature off</button>
+            <button class="chip" data-value="1">+ Fast-DetectGPT curvature</button>
+          </div>
+          <p class="caption muted-light" id="bino-hint">…</p>
         </div>
-        <p class="caption muted-light" id="bino-hint">…</p>
-      </div>
+      </details>
       <div class="param-group" style="margin-top:32px">
         <h3>False-alert level α</h3>
         <div class="chip-grid" data-group="alpha">
@@ -163,7 +191,15 @@
           <span class="eyebrow">Your screen</span>
           <h2 class="display-md">Results</h2>
         </div>
-        <button class="btn btn-secondary" id="btn-marked" type="button" hidden>Show AI-phrasing highlights</button>
+        <div class="results-actions">
+          <button class="btn btn-secondary" id="btn-copy-result" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+            Copy summary</button>
+          <button class="btn btn-secondary" id="btn-download-result" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M4 20h16"/></svg>
+            Download JSON</button>
+          <button class="btn btn-secondary" id="btn-marked" type="button" hidden>Show AI-phrasing highlights</button>
+        </div>
       </header>
       <p class="result-source" id="result-source" hidden></p>
 
@@ -185,7 +221,7 @@
             <h3 class="tagline">Construction A</h3>
             <span class="badge" id="badge-A">…</span>
           </div>
-          <p class="panel-desc">Registered family · resolution-aware weights · union bound</p>
+          <p class="panel-desc"><span class="plain-text">Fast check with a shared error budget; stops at the first strong signal.</span><span class="research-text">Registered family · resolution-aware weights · union bound</span></p>
           <div class="verdict-row">
             <span class="verdict-dot" id="dot-A"></span>
             <h4 class="display-md" id="label-A">…</h4>
@@ -214,7 +250,7 @@
             <h3 class="tagline">Construction B</h3>
             <span class="badge" id="badge-B">…</span>
           </div>
-          <p class="panel-desc">Complete-path calibration · early stopping along the route</p>
+          <p class="panel-desc"><span class="plain-text">Step-by-step check that can stop early when the result is clear.</span><span class="research-text">Complete-path calibration · early stopping along the route</span></p>
           <div class="verdict-row">
             <span class="verdict-dot" id="dot-B"></span>
             <h4 class="display-md" id="label-B">…</h4>
@@ -243,7 +279,7 @@
             <h3 class="tagline">Simes rule</h3>
             <span class="badge" id="badge-S">…</span>
           </div>
-          <p class="panel-desc">Exhaustive ranked family · corrected level α/H<sub>K</sub> · no early exit</p>
+          <p class="panel-desc"><span class="plain-text">Exhaustive check: scores every signal, ranks them, and reads the whole document.</span><span class="research-text">Exhaustive ranked family · corrected level α/H<sub>K</sub> · no early exit</span></p>
           <div class="verdict-row">
             <span class="verdict-dot" id="dot-S"></span>
             <h4 class="display-md" id="label-S">…</h4>
@@ -406,6 +442,33 @@
 
 </div>
 
+<!-- ============ TAB: HISTORY ============ -->
+<div class="tab-panel" id="tab-history" hidden>
+  <section class="tile tile-parchment">
+    <div class="tile-inner">
+      <header class="section-head section-head-row">
+        <div class="section-head">
+          <span class="eyebrow">Audit trail</span>
+          <h2 class="display-md">Recent runs</h2>
+        </div>
+        <button class="btn btn-secondary" id="btn-history-refresh" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+          Refresh</button>
+      </header>
+      <p class="body muted-light" style="max-width:720px;margin-top:12px">
+        Decisions are stored without document text. Select a finished run to reopen its result panels.
+      </p>
+      <div class="bench-table-scroll">
+        <table class="bench-table" id="history-table">
+          <thead><tr><th>Time</th><th>Kind</th><th>Status</th><th>Model / corpus</th><th style="text-transform:none">α</th><th>Result</th><th></th></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+      <p class="caption muted-light" id="history-note" style="margin-top:14px"></p>
+    </div>
+  </section>
+</div>
+
 <!-- ============ TAB: METHOD ============ -->
 <div class="tab-panel" id="tab-how" hidden>
   <section class="tile tile-parchment">
@@ -414,6 +477,10 @@
         <span class="eyebrow">Method</span>
         <h2 class="display-md">How it works</h2>
       </header>
+      <div class="plain-only" style="max-width:760px;margin-top:14px">
+        <p class="body muted-light">Burnwatch compares a document with a large set of human-written documents. It runs three checks: a fast budgeted check, a step-by-step check that can stop early, and an exhaustive ranking. If the document looks unusually different from the human reference at your chosen strictness, it is flagged for review. A flag is not proof of AI authorship, and a quiet result is not proof of human authorship.</p>
+        <p class="caption muted-light" style="margin-top:10px">Switch on <b>Research language</b> in Settings to see the formal definitions, formulas, limits, and audit details.</p>
+      </div>
       <p class="body muted-light" style="max-width:760px;margin-top:12px">
         Authoritative manuscript: <span class="mono">Conformal_v2.pdf</span> (includes the Simes path, Proposition 4.8).
         The in-repo draft <span class="mono">paper/main.tex</span> presents Constructions A and B only.
@@ -771,6 +838,16 @@
       <span class="eyebrow">FAQ</span>
       <h2 class="display-md" style="margin-top:8px">Frequently asked questions</h2>
 
+      <div class="plain-only" style="max-width:760px;margin-top:20px">
+        <h3 class="tagline">What does this tool do?</h3>
+        <p class="body muted-light" style="margin-top:6px">It checks whether a document looks unlike a reference set of human writing. It flags the document for review, or reports insufficient evidence. It does not prove who wrote it.</p>
+        <h3 class="tagline" style="margin-top:18px">What does an alert mean?</h3>
+        <p class="body muted-light" style="margin-top:6px">An alert means the document departed from the human reference at your chosen false-alert level. Treat it as a reason to look closer, not as proof of AI authorship or misconduct.</p>
+        <h3 class="tagline" style="margin-top:18px">What does “unprocessable” mean?</h3>
+        <p class="body muted-light" style="margin-top:6px">The document was too short to score reliably (under 32 words). Nothing was scored, so the tool neither flags nor clears it; a person should review it.</p>
+        <p class="caption muted-light" style="margin-top:10px">Switch on <b>Research language</b> in Settings for the full technical FAQ.</p>
+      </div>
+
       <div style="margin-top:32px">
 
         <div class="faq-item open">
@@ -895,15 +972,36 @@
     </div>
     <div class="setting-row">
       <div class="setting-text">
-        <b class="caption-strong" style="font-size:15px">Help mode</b>
-        <p class="caption muted-light" style="margin-top:4px">Blue hotspots with process and mathematics explanations. On by default for first-time users.</p>
+        <b class="caption-strong" style="font-size:15px">Clean, minimal UI <span class="beta-badge">Beta</span></b>
+        <p class="caption muted-light" style="margin-top:4px">Hide explanatory copy, hints, panel footers, and the interpretation card. Keep the controls and results.</p>
       </div>
       <label class="switch">
-        <input type="checkbox" id="help-toggle" checked>
+        <input type="checkbox" id="clean-toggle" checked>
         <span class="slider"></span>
       </label>
     </div>
-    <p class="fine-print muted-light" style="margin-top:18px">Preferences are saved locally in this browser.</p>
+    <div class="setting-row">
+      <div class="setting-text">
+        <b class="caption-strong" style="font-size:15px">Research language <span class="beta-badge">Beta</span></b>
+        <p class="caption muted-light" style="margin-top:4px">Show formal terms, formulas, and the full method/FAQ details. Off gives plain-language explanations.</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="research-toggle">
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div class="setting-row">
+      <div class="setting-text">
+        <b class="caption-strong" style="font-size:15px">Help mode</b>
+        <p class="caption muted-light" style="margin-top:4px">Show contextual hotspots. Off by default; hidden on narrow screens.</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="help-toggle">
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div class="settings-status" id="settings-status">calibration …</div>
+    <p class="fine-print muted-light" style="margin-top:14px">Preferences are saved locally in this browser.</p>
   </div>
 </div>
 

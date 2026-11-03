@@ -73,6 +73,26 @@ fingerprint, library versions, and device.
 The legacy top-level modules remain importable as compatibility shims while the
 extraction continues. The template is now markup only.
 
+### Interface modes (beta)
+
+- **Clean, minimal UI** is on by default; it hides explanatory copy, hints, and
+  panel footers. Turn it off in Settings to see the full prose.
+- **Research language** is off by default. Turn it on in Settings to show
+  formal definitions, formulas, and the full Method/FAQ material.
+- **Help mode** is off by default. When enabled it adds contextual hotspots;
+  the text follows the selected plain/research language.
+
+### Beyond the Screen tab
+
+- **History** lists recent runs from the SQLite journal, with model/corpus,
+  alpha, outcome, and a View action that reopens a finished result. Document
+  text is never stored in history.
+- **Copy summary** and **Download JSON** export the current result.
+- **Load sample** fills the editor with a short demonstration passage.
+- **Clear** empties the editor; Cmd/Ctrl+Enter runs the screen.
+- **Settings** shows the active calibration (model, corpus, m, n_dev, device,
+  bottleneck action) in addition to the interface toggles.
+
 For a single-process deployment, use `wsgi.py`:
 
 ```bash

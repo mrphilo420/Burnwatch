@@ -671,6 +671,16 @@ def _public_result(result):
     return out
 
 
+@app.get("/api/jobs")
+def api_jobs():
+    try:
+        limit = int(request.args.get("limit", 25))
+    except (TypeError, ValueError):
+        limit = 25
+    user = session.get("user") if has_request_context() else None
+    return jsonify({"jobs": job_store.list_recent(limit, user_id=user)})
+
+
 @app.get("/api/job/<job_id>")
 def api_job(job_id):
     job = job_store.get(job_id, user_id=session.get("user") if has_request_context() else None)

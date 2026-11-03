@@ -178,6 +178,34 @@ class JobStore:
             )
             return cur.rowcount
 
+    def list_recent(self, limit: int = 20, user_id: str | None = None) -> list[dict]:
+        limit = max(1, min(int(limit), 100))
+        with closing(self._connect()) as conn, conn:
+            if user_id is None:
+                rows = conn.execute(
+                    "SELECT id, kind, status, detail, created, updated, alpha, construction, result_json "
+                    "FROM jobs ORDER BY created DESC LIMIT ?", (limit,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, kind, status, detail, created, updated, alpha, construction, result_json "
+                    "FROM jobs WHERE user_id IN (NULL, ?) ORDER BY created DESC LIMIT ?",
+                    (user_id, limit)
+                ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            result = None
+            if item.get("result_json"):
+                try:
+                    result = json.loads(item.pop("result_json"))
+                except ValueError:
+                    result = None
+            item.pop("result_json", None)
+            item["summary"] = _result_summary(result)
+            out.append(item)
+        return out
+
     def prune(self, keep: int = 20) -> None:
         with self._lock:
             terminal = [(j.get("updated", j.get("created", 0)), jid)
@@ -193,3 +221,25 @@ class JobStore:
                     "ORDER BY updated ASC LIMIT ?)",
                     (max(0, len(terminal) - keep),),
                 )
+
+
+def _result_summary(result):
+    if not isinstance(result, dict):
+        return None
+    summary = {
+        "construction": result.get("construction"),
+        "alpha": result.get("alpha"),
+        "m": result.get("m"),
+        "model": result.get("model"),
+        "corpus": result.get("corpus"),
+        "fingerprint": result.get("fingerprint"),
+    }
+    for key in ("A", "S", "B"):
+        panel = result.get(key)
+        if isinstance(panel, dict):
+            summary[key] = {
+                "alert": panel.get("alert"),
+                "unprocessable": panel.get("unprocessable", False),
+                "tokens_inspected": panel.get("tokens_inspected"),
+            }
+    return summary

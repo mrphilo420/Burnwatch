@@ -31,7 +31,7 @@ function lockWhileCalibrating(status){
 }
 
 /* ── tabs ── */
-const TABS = ['screen', 'bench', 'how', 'faq'];
+const TABS = ['screen', 'bench', 'history', 'how', 'faq'];
 function showTab(name){
   if(!TABS.includes(name)) name = 'screen';
   TABS.forEach(t=>{
@@ -39,12 +39,87 @@ function showTab(name){
     document.querySelector(`.tab[data-tab="${t}"]`).classList.toggle('active', t === name);
   });
   history.replaceState(null, '', `#${name}`);
+  if(name === 'history') loadHistory();
 }
 function applyHash(){ showTab((location.hash || '#screen').replace('#','')); }
 document.querySelectorAll('.tab').forEach(t=>{
   t.addEventListener('click', ()=>showTab(t.dataset.tab));
 });
 window.addEventListener('hashchange', applyHash);
+
+/* ── history ── */
+function historyTime(ts){
+  if(!ts) return '—';
+  const d = new Date(ts * 1000);
+  return d.toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+}
+function historyOutcome(summary){
+  if(!summary) return '—';
+  const parts = [];
+  for(const key of ['A','S','B']){
+    const row = summary[key];
+    if(!row) continue;
+    if(row.unprocessable) parts.push(`${key}: unprocessable`);
+    else parts.push(`${key}: ${row.alert ? 'alert' : 'no alert'}`);
+  }
+  return parts.join(' · ') || '—';
+}
+async function loadHistory(){
+  const body = $('history-body');
+  if(!body) return;
+  body.innerHTML = `<tr><td colspan="7">Loading…</td></tr>`;
+  try{
+    const [r, auditRes] = await Promise.all([
+      fetch('/api/jobs?limit=50'),
+      fetch('/api/audit?limit=50').catch(()=>null)
+    ]);
+    const data = await r.json();
+    let timing = null;
+    if(auditRes && auditRes.ok){
+      try{ timing = (await auditRes.json()).timing; }catch(err){ timing = null; }
+    }
+    if(!r.ok){ body.innerHTML = `<tr><td colspan="7">${data.error || 'Could not load history.'}</td></tr>`; return; }
+    if(!data.jobs.length){ body.innerHTML = `<tr><td colspan="7">No runs yet.</td></tr>`; return; }
+    body.innerHTML = data.jobs.map(job=>{
+      const s = job.summary || {};
+      const status = job.status || '—';
+      const canView = status === 'done';
+      return `<tr>
+        <td>${historyTime(job.created)}</td>
+        <td>${job.kind || '—'}</td>
+        <td><b>${status}</b></td>
+        <td>${s.model || '—'}${s.corpus ? ' · ' + s.corpus : ''}</td>
+        <td>${job.alpha != null ? job.alpha : '—'}</td>
+        <td>${historyOutcome(s)}</td>
+        <td>${canView ? `<button class="btn-link" data-history-view="${job.id}">View</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+    const timingText = timing && timing.n
+      ? ` Decision latency: p50 ${timing.p50_seconds}s · p95 ${timing.p95_seconds}s · max ${timing.max_seconds}s.`
+      : '';
+    $('history-note').textContent = `${data.jobs.length} recent run(s).${timingText} Document text is not stored in history.`;
+  }catch(err){
+    body.innerHTML = `<tr><td colspan="7">Could not load history.</td></tr>`;
+  }
+}
+async function viewHistoryJob(id){
+  const {data} = await window.JobClient.get(id);
+  if(data.status !== 'done' || !data.result){
+    $('history-note').textContent = data.error || `Run ${id} is not finished.`;
+    return;
+  }
+  data.result._noLocalText = true;
+  render(data.result);
+  showTab('screen');
+  $('results').hidden = false;
+  setTimeout(()=>$('results').scrollIntoView({behavior:'smooth'}), 200);
+}
+document.addEventListener('click', e=>{
+  const btn = e.target.closest('[data-history-view]');
+  if(btn) viewHistoryJob(btn.dataset.historyView);
+});
+const historyRefresh = $('btn-history-refresh');
+if(historyRefresh) historyRefresh.addEventListener('click', loadHistory);
 
 /* ── status ── */
 function applyStatus(s){
@@ -54,6 +129,11 @@ function applyStatus(s){
   $('subnav-chip').textContent = `${MODEL_LABELS[c.model] || c.model} · ${c.corpus} · ${s.device.toUpperCase()} · ${calTxt}`;
   $('foot-model').textContent = c.model;
   $('foot-device').textContent = s.device;
+  if($('settings-status')){
+    $('settings-status').textContent =
+      `${MODEL_LABELS[c.model] || c.model} · ${c.corpus} · m=${c.m} · n_dev=${c.n_dev} · ${s.device.toUpperCase()}` +
+      (c.diagnostics && c.diagnostics.max_share_top ? ` · bottleneck ${c.diagnostics.max_share_top.action}` : '');
+  }
   $('foot-cal').textContent = c.status === 'ready' ? `${c.m} + ${c.n_dev} docs · ${c.corpus}` : c.status;
   $('bench-hint').textContent = `family: ${c.detectors.join(', ')} × budgets ${c.budgets.join('/')}`
     + (c.binoculars ? ' · contrasting-model detector on' : '')
@@ -268,6 +348,27 @@ const input = $('text-input');
 input.addEventListener('input', ()=>{
   const w = input.value.trim().split(/\s+/).filter(Boolean).length;
   $('word-count').textContent = `${w} word${w===1?'':'s'}`;
+});
+const SAMPLE_TEXT = "The committee reviewed the proposal on Tuesday and asked for a short summary of the main risks. Most members agreed that the timeline was realistic, but several wanted more detail about the budget and the hiring plan. The chair said the group would revisit the document next month after the finance team had a chance to comment. No final decision was made, and the proposal remains open for revision.";
+$('btn-sample-text').addEventListener('click', ()=>{
+  if(STATE.running) return;
+  input.value = SAMPLE_TEXT;
+  input.dispatchEvent(new Event('input'));
+  input.focus();
+});
+$('btn-clear-text').addEventListener('click', ()=>{
+  if(STATE.running) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input'));
+  $('results').hidden = true;
+  $('progress').hidden = true;
+  input.focus();
+});
+document.addEventListener('keydown', e=>{
+  if((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !STATE.running){
+    e.preventDefault();
+    detect();
+  }
 });
 
 /* ── α chips ── */
@@ -1026,6 +1127,8 @@ function renderMarked(res){
 
 $('btn-marked').addEventListener('click', ()=>{ $('marked-card').hidden = false; $('marked-card').scrollIntoView({behavior:'smooth'}); });
 $('btn-marked-close').addEventListener('click', ()=>{ $('marked-card').hidden = true; });
+$('btn-copy-result').addEventListener('click', copyResultSummary);
+$('btn-download-result').addEventListener('click', downloadResultJson);
 
 /* ── interpretation textbox: writing-style tabs ── */
 const INTERP_STYLES = {
@@ -1227,7 +1330,44 @@ document.querySelectorAll('[data-interp]').forEach(card=>{
   fillInterpret(inst);   // style note shows even before a run
 });
 
+function resultSummaryText(res){
+  const lines = [`Burnwatch result · α=${res.alpha} · m=${res.m}`];
+  for(const key of ['A','S','B']){
+    const panel = res[key];
+    if(!panel) continue;
+    const verdict = panel.verdict ? panel.verdict.label : (panel.alert ? 'Alert' : 'No alert');
+    lines.push(`${key}: ${verdict}`);
+  }
+  if(res.model) lines.push(`Model: ${res.model} · corpus: ${res.corpus || '—'}`);
+  if(res.fingerprint) lines.push(`Calibration: ${res.fingerprint}`);
+  lines.push('A flag is for review, not proof of authorship.');
+  return lines.join('\n');
+}
+async function copyResultSummary(){
+  const res = STATE.lastResult;
+  if(!res) return;
+  const text = resultSummaryText(res);
+  try{
+    await navigator.clipboard.writeText(text);
+    $('btn-copy-result').lastChild.textContent = ' Copied';
+    setTimeout(()=>{ $('btn-copy-result').lastChild.textContent = ' Copy summary'; }, 1400);
+  }catch(err){ window.prompt('Copy summary:', text); }
+}
+function downloadResultJson(){
+  const res = STATE.lastResult;
+  if(!res) return;
+  const blob = new Blob([JSON.stringify(res, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `burnwatch-result-${Date.now()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+}
 function render(res){
+  STATE.lastResult = res;
+  $('btn-copy-result').hidden = false;
+  $('btn-download-result').hidden = false;
   if($('panel-S')) $('panel-S').hidden = !res.S;
   renderPanel(res.A, 'A');
   renderPanel(res.B, 'B');
@@ -1235,7 +1375,7 @@ function render(res){
   renderSlop(res.slop);
   // The API no longer returns document text. For paste, the client already
   // has it; uploads simply omit the highlight view.
-  const localText = res.text || ($('text-input') ? $('text-input').value.trim() : '');
+  const localText = res._noLocalText ? '' : (res.text || ($('text-input') ? $('text-input').value.trim() : ''));
   const localRes = {...res, text: localText};
   renderMarked(localRes);
   renderScreenVerdict(localRes);
@@ -1336,7 +1476,7 @@ $('btn-detect-nav').addEventListener('click', ()=>{ showTab('screen'); setTimeou
 $('btn-bench').addEventListener('click', runBenchmark);
 
 /* ── help mode: hotspots with process + math ───────────── */
-const HELP_ITEMS = [
+const HELP_ITEMS_RESEARCH = [
   { sel:'#text-input', title:'The document input',
     process:'Paste text or upload a file (PDF, DOCX, TXT, MD). One scoring pass reads the document in prefixes under the selected generative model.',
     math:'S_a(X) = score over the first min(b_k, L) tokens; larger = more suspicious.' },
@@ -1389,19 +1529,90 @@ const HELP_ITEMS = [
     process:'Fixed-sample audit of the deployment false-alert rate with zero observed errors.',
     math:'U = 1 − γ^(1/N₀); at γ=0.05, N₀ ≥ 2,995 gives U < 0.001.' },
 ];
-let helpOn = localStorage.getItem('conformal-help') === null || localStorage.getItem('conformal-help') === '1';
+const HELP_ITEMS_PLAIN = [
+  { sel:'#text-input', title:'The document',
+    process:'Paste or upload the text you want checked. The tool reads it in small chunks, starting from the beginning.',
+    math:'' },
+  { sel:'#model-chips', title:'The scoring model',
+    process:'This is the language model that judges how predictable the writing is. The default works for most documents.',
+    math:'' },
+  { sel:'.chip-grid[data-group="bino"]', title:'Extra checks',
+    process:'Optional checks: one compares two models, the other looks at how surprising the wording is. Leave them off unless you need them.',
+    math:'' },
+  { sel:'.chip-grid[data-group="alpha"]', title:'How strict to be',
+    process:'A smaller number is stricter. At 0.05, about 5 in 100 normal human documents may be flagged by mistake.',
+    math:'' },
+  { sel:'#btn-detect', title:'Run the screen',
+    process:'Runs three checks at once: a fast budgeted check, a step-by-step check, and an exhaustive ranking.',
+    math:'' },
+  { sel:'#table-A', title:'Check A: fast budgeted check',
+    process:'A quick check with a shared error budget. It stops as soon as one signal is strong enough, so it can miss weaker signals.',
+    math:'' },
+  { sel:'#table-B', title:'Check B: step-by-step check',
+    process:'Reads a little more at each step and stops early when the result is clear. This is usually the cheapest check.',
+    math:'' },
+  { sel:'#table-S', title:'Simes: exhaustive check',
+    process:'Scores every signal, ranks them, and alerts only if the strongest ones clear a corrected bar. It reads the whole document, so it saves nothing.',
+    math:'' },
+  { sel:'#savings-num-B', title:'How much was skipped',
+    process:'How much of the document Check B did not need to read because it stopped early.',
+    math:'' },
+  { sel:'#slop-report', title:'Style hints',
+    process:'Common AI-ish phrases and writing habits. This is a hint, not proof.',
+    math:'' },
+  { sel:'#interpret-card', title:'Write-up',
+    process:'A ready-to-edit summary of this run.',
+    math:'' },
+  { sel:'#bench-interpret-card', title:'Benchmark write-up',
+    process:'A ready-to-edit summary of this benchmark run.',
+    math:'' },
+  { sel:'#screen-verdict', title:'What the result means',
+    process:'A plain-language summary of what the three checks found and what to do next.',
+    math:'' },
+  { sel:'#benchmark', title:'Benchmark',
+    process:'Runs the checks on known human and AI documents to see how often each is flagged.',
+    math:'' },
+  { sel:'#bench-verdict', title:'Benchmark summary',
+    process:'A summary of whether the benchmark behaved as expected.',
+    math:'' },
+  { sel:'#counts-table', title:'Calibration size',
+    process:'How many human documents are needed before a result can be trusted. More data means more reliable decisions.',
+    math:'' },
+  { sel:'#audit-n', title:'Independent audit',
+    process:'A check of how often the tool would flag human writing by mistake.',
+    math:'' },
+];
+let helpOn = localStorage.getItem('conformal-help') === '1';
+let cleanOn = localStorage.getItem('burnwatch-clean') !== '0';
+let researchOn = localStorage.getItem('burnwatch-research') === '1';
 const helpHots = [];
 let helpRefreshTimer = null;
 let helpTipIndex = -1;
 
+function currentHelpItems(){ return researchOn ? HELP_ITEMS_RESEARCH : HELP_ITEMS_PLAIN; }
+
+function applyResearchMode(){
+  document.body.classList.toggle('research-mode', researchOn);
+  document.querySelectorAll('#tab-how .how-section, #tab-faq .faq-item').forEach(el=>{
+    el.classList.add('research-only');
+  });
+}
+
+function applyCleanMode(){
+  document.body.classList.toggle('clean-ui', cleanOn);
+  const adv = $('advanced-controls');
+  if(adv && cleanOn) adv.open = false;
+  if(adv && !cleanOn) adv.open = true;
+}
 function applyHelpMode(){
   document.querySelectorAll('.help-hot').forEach(h=>h.remove());
   helpHots.length = 0;
   if(!helpOn){ $('help-tip').hidden = true; return; }
-  HELP_ITEMS.forEach((item, idx)=>{
+  currentHelpItems().forEach((item, idx)=>{
     const el = document.createElement('div');
     el.className = 'help-hot';
     el.textContent = '?';
+    el.setAttribute('aria-label', `Help: ${item.title}`);
     el.dataset.idx = String(idx);
     el.addEventListener('click', ev=>{ ev.stopPropagation(); showHelpTip(idx, el.getBoundingClientRect()); });
     document.body.appendChild(el);
@@ -1414,7 +1625,11 @@ function positionHotspots(){
   if(!helpOn) return;
   helpHots.forEach(({el, item})=>{
     const target = document.querySelector(item.sel);
-    if(!target || target.offsetParent === null){ el.style.display = 'none'; return; }
+    if(!target || target.getClientRects().length === 0 ||
+       target.closest('[hidden]') || target.closest('details:not([open])') ||
+       getComputedStyle(target).display === 'none'){
+      el.style.display = 'none'; return;
+    }
     const r = target.getBoundingClientRect();
     if(r.width === 0 || r.height === 0 ||
        r.bottom < 0 || r.top > window.innerHeight ||
@@ -1423,8 +1638,12 @@ function positionHotspots(){
       return;
     }
     el.style.display = 'flex';
-    const left = Math.max(8, Math.min(r.right - 8, window.innerWidth - 30));
-    const top = Math.max(52, r.top - 8);
+    // Prefer the gutter just to the right of the target; fall back to the left
+    // gutter. This keeps the marker off the control it describes.
+    let left = r.right + 6;
+    if(left + 24 > window.innerWidth - 8) left = r.left - 28;
+    left = Math.max(8, Math.min(left, window.innerWidth - 28));
+    const top = Math.max(52, Math.min(r.top + Math.min(14, r.height / 2), window.innerHeight - 28));
     el.style.left = left + 'px';
     el.style.top = top + 'px';
   });
@@ -1437,10 +1656,11 @@ function positionHotspots(){
 }
 function showHelpTip(idx, rect){
   helpTipIndex = idx;
-  const item = HELP_ITEMS[idx];
+  const item = currentHelpItems()[idx];
   $('help-tip-title').textContent = item.title;
   $('help-tip-process').textContent = item.process;
-  $('help-tip-math').textContent = item.math;
+  $('help-tip-math').textContent = item.math || '';
+  $('help-tip-math').hidden = !item.math;
   $('help-tip').hidden = false;
   positionHelpTip(rect);
 }
@@ -1451,7 +1671,8 @@ function positionHelpTip(hotRect){
   if(left + w > window.innerWidth - 8) left = hotRect.left - w - 10;
   left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
   let top = hotRect.top;
-  if(top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+  const maxTop = Math.max(8, window.innerHeight - h - 8);
+  top = Math.max(8, Math.min(top, maxTop));
   tip.style.left = left + 'px';
   tip.style.top = top + 'px';
 }
@@ -1471,13 +1692,25 @@ $('settings-close').addEventListener('click', ()=>{ $('settings-modal').hidden =
 $('settings-modal').addEventListener('click', e=>{ if(e.target === $('settings-modal')) $('settings-modal').hidden = true; });
 $('help-toggle').addEventListener('change', e=>{
   helpOn = e.target.checked;
-  if(localStorage.getItem('conformal-privacy-choice') !== 'essential'){
-    localStorage.setItem('conformal-help', helpOn ? '1' : '0');
-  }
+  localStorage.setItem('conformal-help', helpOn ? '1' : '0');
   applyHelpMode();
+});
+$('clean-toggle').addEventListener('change', e=>{
+  cleanOn = e.target.checked;
+  localStorage.setItem('burnwatch-clean', cleanOn ? '1' : '0');
+  applyCleanMode();
+});
+$('research-toggle').addEventListener('change', e=>{
+  researchOn = e.target.checked;
+  localStorage.setItem('burnwatch-research', researchOn ? '1' : '0');
+  applyResearchMode();
 });
 
 $('help-toggle').checked = helpOn;
+$('clean-toggle').checked = cleanOn;
+$('research-toggle').checked = researchOn;
+applyResearchMode();
+applyCleanMode();
 applyHelpMode();
 
 /* ── guided tour ───────────────────────────────────────── */

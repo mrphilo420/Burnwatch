@@ -694,3 +694,74 @@ body{font-family:var(--text);color:var(--body);background:var(--canvas);-webkit-
   .app-sidebar .nav-status,.app-sidebar .sub-nav-chip{display:none}
   .app-content .tile{padding:24px 16px}
 }
+
+/* ── icons + clean minimal UI ─────────────────────────── */
+.icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.tab,.input-tab,.btn{display:inline-flex;align-items:center;gap:8px}
+.tab{justify-content:flex-start}
+.sidebar-actions .btn,.input-tab{justify-content:center}
+.advanced-controls{margin-top:26px;border-top:1px solid var(--hairline);padding-top:16px}
+.advanced-controls summary{cursor:pointer;list-style:none;font-size:11px;font-weight:700;
+  letter-spacing:1.4px;text-transform:uppercase;color:var(--ink-muted-48);display:flex;
+  align-items:center;justify-content:space-between}
+.advanced-controls summary::-webkit-details-marker{display:none}
+.advanced-controls summary::after{content:"+";font-size:16px;line-height:1}
+.advanced-controls[open] summary::after{content:"−"}
+.advanced-controls .param-group:first-of-type{margin-top:20px!important}
+
+body.clean-ui .hero .lead,
+body.clean-ui .hero-stats,
+body.clean-ui .eyebrow,
+body.clean-ui .section-head .body,
+body.clean-ui .panel-desc,
+body.clean-ui .panel-foot,
+body.clean-ui .app-content .caption.muted-light,
+body.clean-ui .app-content .fine-print,
+body.clean-ui .slop-desc,
+body.clean-ui .bench-note,
+body.clean-ui .interpret-card,
+body.clean-ui .note-strip,
+body.clean-ui .input-meta .caption,
+body.clean-ui .result-source{display:none!important}
+body.clean-ui .tile{padding:28px 32px}
+body.clean-ui .gram-side .tile{padding:18px}
+body.clean-ui .gram-layout{gap:18px}
+body.clean-ui .panel-grid{gap:18px}
+body.clean-ui .hero-display{font-size:32px}
+body.clean-ui .detect-row .caption{display:none}
+
+/* help mode: keep the tooltip inside the viewport and out of the way */
+.help-tip{max-height:calc(100vh - 24px);overflow-y:auto}
+.help-hot{width:20px;height:20px;font-size:11px;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+@media (max-width:900px){.help-hot{display:none!important}}
+
+/* ── plain / research language ─────────────────────────── */
+.beta-badge{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:9999px;
+  background:rgba(34,211,238,.14);color:var(--primary);font-size:9px;font-weight:700;
+  letter-spacing:1px;text-transform:uppercase;vertical-align:middle}
+.plain-only{display:block}
+.research-only{display:none}
+body.research-mode .plain-only{display:none!important}
+body.research-mode .research-only{display:block!important}
+.plain-text{display:inline}
+.research-text{display:none}
+body.research-mode .plain-text{display:none}
+body.research-mode .research-text{display:inline}
+
+.input-clear{display:inline-flex;align-items:center;gap:5px;font-size:13px;text-decoration:none;
+  margin-left:auto;color:var(--ink-muted-48)}
+.input-clear:hover{color:var(--primary)}
+.input-clear .icon{width:13px;height:13px}
+
+body.clean-ui #btn-tour{display:none}
+body.clean-ui .nav-status{opacity:.7}
+
+body.clean-ui .gram-side .section-head{display:none}
+body.clean-ui .gram-side .param-group h3{font-size:11px;letter-spacing:1.4px}
+
+.results-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.results-actions .btn{padding:8px 14px;font-size:12px}
+
+.settings-status{margin-top:20px;padding-top:16px;border-top:1px solid var(--hairline);
+  font-size:12px;line-height:1.6;color:var(--ink-muted-48);font-variant-numeric:tabular-nums}
