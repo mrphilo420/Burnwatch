@@ -49,6 +49,62 @@ numbers, B-primary efficiency criterion, weight-rule clause, Simes rule,
 validity gate). Build with `tectonic paper/main.tex` (pdflatex/latexmk also work when
 `sn-jnl.cls` is available; the preamble falls back to a preview article class).
 
+## Architecture
+
+The app is organized as a **modular monolith**. New code lives under
+`burnwatch/`:
+
+- `burnwatch/domain/` — pure rank/resolution math with no Flask or torch imports.
+- `burnwatch/service.py` — one `screen_document` entry point used by paste and upload.
+- `burnwatch/jobs.py` — SQLite job journal with atomic claiming, restart/orphan recovery.
+- `burnwatch/payloads.py` — owner-only transient spool for separate-worker payloads.
+- `burnwatch/worker.py` — standalone worker process (`python -m burnwatch.worker`).
+- `burnwatch/auth.py` — optional session users, scrypt password hashing, CSRF support.
+- `burnwatch/config.py` — explicit configuration/report dataclasses.
+- `static/store.js` — one `JobClient`/reactive store for the frontend; `static/app.js` and
+  `static/app.css` are the extracted assets.
+
+Calibration bundles now carry a v2 manifest with a configuration fingerprint,
+runtime provenance, and an npz checksum. `verified_bundle` refuses to score
+against a legacy or mismatched bundle. Job IDs are 128-bit, `/api/job` no longer
+returns document text, and audit records include the model, corpus, calibration
+fingerprint, library versions, and device.
+
+The legacy top-level modules remain importable as compatibility shims while the
+extraction continues. The template is now markup only.
+
+For a single-process deployment, use `wsgi.py`:
+
+```bash
+waitress-serve --listen=127.0.0.1:5010 wsgi:application
+```
+
+Do not run multiple *web* processes: the model runtime is single-owner and the
+SQLite job journal is the coordination point. A separate worker process is
+supported:
+
+```bash
+# Terminal 1: web tier only
+python app.py --no-worker
+
+# Terminal 2: one worker process
+python -m burnwatch.worker
+```
+
+For a hosted/small-team deployment, enable session auth and create users:
+
+```bash
+export BURNWATCH_AUTH=1
+export BURNWATCH_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -m burnwatch.auth alice 'choose-a-password'
+python app.py
+```
+
+Session-authenticated POSTs require the CSRF token emitted in the page's
+`csrf-token` meta tag. Service clients may instead set
+`BURNWATCH_API_TOKEN` and send `Authorization: Bearer <token>`. Without
+either, the launcher refuses a non-loopback bind.
+
 ## Run the Web App
 
 ```bash
@@ -122,11 +178,13 @@ source env/bin/activate
 python -m unittest discover -s tests -v
 ```
 
-The test suite covers conformal rank rules, all three constructions (including
-the Simes region and its α/H_K correction), the validity gate and the
-unprocessable outcome, Construction B attestation, calibration diagnostics and
-bundle persistence (current and legacy caches), fixed-policy comparison, early
-stopping, document extraction, data metadata handling, and the audit API.
+The suite currently has 106 tests. It covers conformal rank rules, all three
+constructions (including the Simes region and its α/H_K correction), the
+validity gate and the unprocessable outcome, Construction B attestation,
+calibration diagnostics and bundle persistence (current and legacy caches),
+manifest/checksum refusal, fixed-policy comparison, early stopping, document
+extraction, data metadata handling, the audit API, SQLite job restart recovery,
+session login/CSRF, and the privacy boundary that strips text from job results.
 `tests/test_detection.py` additionally screens real human and AI documents
 through the full path with the cached gpt2 calibration — human documents must
 stay under the false-alert level while AI documents are flagged far more often —

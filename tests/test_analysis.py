@@ -368,7 +368,7 @@ class ApiValidationTests(unittest.TestCase):
         web_app.calibration_state["detail"] = "test"
         try:
             client = web_app.app.test_client()
-            text = " ".join(["word"] * 25)
+            text = " ".join(["word"] * 40)
             resp = client.post("/api/detect", json={"text": text})
             self.assertEqual(resp.status_code, 409)
         finally:

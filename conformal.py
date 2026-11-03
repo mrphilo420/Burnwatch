@@ -33,9 +33,11 @@ No e-process is constructed and no conformal rank products are multiplied.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
+import platform
 import sys
 import time
 
@@ -46,6 +48,13 @@ import transformers
 
 import data
 import slop
+
+from burnwatch.domain.stats import (
+    resolution_a, resolution_b, harmonic, simes_level, simes_threshold,
+    resolution_simes, simes_first_viable_step, max_equal_actions,
+    paired_difference_ci, audit_zero_events, reference_tail_size,
+    reference_uniformity_size,
+)
 
 # ---------------------------------------------------------------------------
 # configuration defaults
@@ -112,6 +121,15 @@ def _warmup(model, tokenizer):
             model(**warm)
     except Exception:
         pass
+
+
+def count_tokens(text):
+    """Actual tokenizer token count; falls back to words if the model cannot load."""
+    try:
+        _model_local, tok = load_model()
+        return len(tok(text, add_special_tokens=False)["input_ids"])
+    except Exception:
+        return len(text.split())
 
 
 def set_model(name):
@@ -281,16 +299,14 @@ def conformal_p(cal_scores, test_score):
     p = (1 + #{cal >= test})/(m+1). The weak inequality is the tie-conservative
     choice the proof requires; cal_scores is the frozen calibration table."""
     scores = np.asarray(cal_scores)
+    if not np.isfinite(test_score):
+        return 1.0
     return (1.0 + float(np.sum(scores >= test_score))) / (len(scores) + 1.0)
 
 
-def config_fingerprint():
-    """Hash of everything that defines the score map and the route. Any
-    drift between the loaded calibration and this fingerprint means the
-    live query would be compared against a mismatched table (the
-    benchmark-vs-screen class of bug), so scoring must refuse to run."""
-    import hashlib
-    payload = json.dumps({
+def config_dict():
+    """The complete score-map and route configuration used by a bundle."""
+    return {
         "base_model": BASE_MODEL,
         "corpus": CORPUS,
         "detectors": active_detectors(),
@@ -302,8 +318,49 @@ def config_fingerprint():
         "performer": PERFORMER_MODEL if USE_BINOCULARS else None,
         "fastdetect": USE_FASTDETECT,
         "fast_scoring": PERFORMER_MODEL if USE_FASTDETECT else None,
-    }, sort_keys=True)
+    }
+
+
+def fingerprint_for(config):
+    """Stable SHA-256 fingerprint of a configuration dictionary."""
+    payload = json.dumps(config, sort_keys=True, default=list)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def config_fingerprint():
+    """Hash of everything that defines the score map and the route. Any
+    drift between the loaded calibration and this fingerprint means the
+    live query would be compared against a mismatched table (the
+    benchmark-vs-screen class of bug), so scoring must refuse to run."""
+    return fingerprint_for(config_dict())
+
+
+def environment_provenance():
+    """Best-effort runtime provenance recorded in a bundle manifest."""
+    def _version(pkg):
+        try:
+            from importlib import metadata
+            return metadata.version(pkg)
+        except Exception:
+            return None
+    return {
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "numpy": _version("numpy"),
+        "torch": _version("torch"),
+        "transformers": _version("transformers"),
+        "tokenizers": _version("tokenizers"),
+        "device": DEVICE,
+        "dtype": "float16" if DEVICE == "mps" else "default",
+    }
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def standardize_g(dev_scores):
@@ -520,7 +577,8 @@ def build_calibration(m, n_dev, progress=None):
 
 class CalibrationBundle:
     def __init__(self, cal_scores, cal_maxima, g_mu, g_sigma, futility_thr, n_dev, m,
-                 corpus=None, max_share=None, empty_route_rate=None, failure_rate=None):
+                 corpus=None, max_share=None, empty_route_rate=None, failure_rate=None,
+                 manifest=None):
         self.cal_scores = cal_scores          # (m, nA)
         self.cal_maxima = cal_maxima          # (m,)
         self.g_mu = g_mu                      # (nA,)
@@ -534,6 +592,8 @@ class CalibrationBundle:
         self.empty_route_rate = (None if empty_route_rate is None
                                  else float(empty_route_rate))
         self.failure_rate = None if failure_rate is None else float(failure_rate)
+        self.manifest = manifest
+        self.stored_fingerprint = (manifest or {}).get("fingerprint")
         self.fingerprint = config_fingerprint()
         self.action_index = {a: i for i, a in enumerate(_all_actions())}
 
@@ -575,10 +635,38 @@ class CalibrationBundle:
             recomputed = _route_stop_maxima(self.cal_scores, DEFAULT_ROUTE,
                                             self.g_mu, self.g_sigma,
                                             self.futility_thr, self.action_index)
-            ok = np.allclose(recomputed, self.cal_maxima, equal_nan=True)
+            ok = np.allclose(recomputed, self.cal_maxima)
         except Exception:
             ok = False
         return ok
+
+    def verify_manifest(self):
+        """True only when the bundle carries a v2 manifest that matches the
+        live configuration and its own stored maxima. Legacy bundles and
+        mismatched routes fail closed."""
+        if not self.manifest or self.manifest.get("schema_version") != 2:
+            return False
+        if self.manifest.get("fingerprint") != config_fingerprint():
+            return False
+        return self.selfcheck()
+
+    def write_manifest(self, path, config=None):
+        """Write a v2 manifest for an existing array file without rewriting it."""
+        config = config if config is not None else config_dict()
+        manifest = {
+            "schema_version": 2,
+            "fingerprint": fingerprint_for(config),
+            "config": config,
+            "environment": environment_provenance(),
+            "m": int(self.m),
+            "n_dev": int(self.n_dev),
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "npz_sha256": _sha256_file(path),
+        }
+        tmp_json = path + ".json.tmp"
+        with open(tmp_json, "w") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+        os.replace(tmp_json, path + ".json")
 
     def save(self, path):
         np.savez_compressed(
@@ -594,26 +682,37 @@ class CalibrationBundle:
             failure_rate=np.array([-1.0 if self.failure_rate is None
                                    else self.failure_rate]),
         )
-        meta = {"base_model": BASE_MODEL, "corpus": CORPUS,
-                "detectors": active_detectors(), "budgets": BUDGETS,
-                "route": DEFAULT_ROUTE, "min_tokens": MIN_TOKENS,
-                "slop_version": slop.SLOP_VERSION,
-                "std_version": 2,
-                "performer": PERFORMER_MODEL if USE_BINOCULARS else None,
-                "fastdetect": USE_FASTDETECT,
-                "fast_scoring": PERFORMER_MODEL if USE_FASTDETECT else None}
-        with open(path + ".json", "w") as f:
-            json.dump(meta, f, indent=2)
+        config = config_dict()
+        manifest = {
+            "schema_version": 2,
+            "fingerprint": fingerprint_for(config),
+            "config": config,
+            "environment": environment_provenance(),
+            "m": int(self.m),
+            "n_dev": int(self.n_dev),
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "npz_sha256": _sha256_file(path),
+        }
+        tmp_json = path + ".json.tmp"
+        with open(tmp_json, "w") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+        os.replace(tmp_json, path + ".json")
 
     @classmethod
     def load(cls, path):
         d = np.load(path)
-        corpus = None
+        manifest = None
         try:
             with open(path + ".json") as f:
-                corpus = json.load(f).get("corpus")
+                manifest = json.load(f)
         except (OSError, ValueError):
-            corpus = None
+            manifest = None
+        corpus = (manifest or {}).get("corpus")
+        if corpus is None and manifest and isinstance(manifest.get("config"), dict):
+            corpus = manifest["config"].get("corpus")
+        if manifest and manifest.get("npz_sha256"):
+            if _sha256_file(path) != manifest["npz_sha256"]:
+                raise ValueError(f"calibration cache checksum mismatch: {path}")
 
         def _opt_scalar(name):
             # legacy caches predate the calibration diagnostics
@@ -639,69 +738,27 @@ class CalibrationBundle:
             futility_thr=float(d["futility_thr"][0]),
             n_dev=int(d["n_dev"][0]), m=int(d["m"][0]), corpus=corpus,
             max_share=max_share, empty_route_rate=empty_route_rate,
-            failure_rate=failure_rate)
+            failure_rate=failure_rate, manifest=manifest)
 
 
 # ---------------------------------------------------------------------------
 # screening
 # ---------------------------------------------------------------------------
 
-def resolution_a(m, alpha, w=1.0):
-    """Corollary A: m >= ceil(1/(alpha * w_a)) - 1 for rejection."""
-    if w <= 0:
-        return math.inf
-    return math.ceil(1.0 / (alpha * w)) - 1
 
 
-def resolution_b(m, alpha):
-    """Corollary B: m >= ceil(1/alpha) - 1 for rejection."""
-    return math.ceil(1.0 / alpha) - 1
 
 
-def harmonic(k):
-    """H_k = sum_{i=1}^{k} 1/i (the H_K of Proposition 4.8)."""
-    k = int(k)
-    if k <= 0:
-        return 0.0
-    return math.fsum(1.0 / i for i in range(1, k + 1))
 
 
-def simes_level(alpha, k_actions, corrected=True):
-    """Level of the Simes region: alpha under independence (or PRDS),
-    alpha/H_K under exchangeability alone (Proposition 4.8(ii))."""
-    return alpha / harmonic(k_actions) if corrected else alpha
 
 
-def simes_threshold(alpha, k_actions, rank, corrected=True):
-    """Threshold of the Simes region at ordered rank k: level * k / K."""
-    return simes_level(alpha, k_actions, corrected) * rank / int(k_actions)
 
 
-def resolution_simes(alpha, k_actions, corrected=True):
-    """Proposition 4.8(iii): with perfectly dependent ranks the whole region
-    collapses to one threshold (alpha, or alpha/H_K when corrected), so
-    rejection needs m >= ceil(1/level) - 1. At K=12, alpha=0.01 these are
-    99 and 310, against 1,199 for equal Bonferroni weights."""
-    return math.ceil(1.0 / simes_level(alpha, k_actions, corrected)) - 1
 
 
-def simes_first_viable_step(m, alpha, k_actions, corrected=True):
-    """Smallest ordered rank k whose Simes threshold reaches the grid floor
-    1/(m+1), i.e. the first step that can ever fire; None when the region is
-    empty at this m (the manuscript's 'first viable step' accounting)."""
-    floor = 1.0 / (m + 1.0)
-    for k in range(1, int(k_actions) + 1):
-        if simes_threshold(alpha, k_actions, k, corrected) >= floor:
-            return k
-    return None
 
 
-def max_equal_actions(m, alpha, n_actions):
-    """Largest k <= n_actions such that equal weights 1/k over k actions are
-    resolvable at (m, alpha): need m >= ceil(k/alpha) - 1, i.e. k <= alpha*(m+1)."""
-    if alpha <= 0 or n_actions <= 0:
-        return 0
-    return max(0, min(n_actions, int(math.floor(alpha * (m + 1)))))
 
 
 def default_a_weights(m, alpha, actions=None):
@@ -756,54 +813,12 @@ def a_weight_plan(m, alpha, n_actions=None):
             "feasible": True}
 
 
-def paired_difference_ci(a_alerts, b_alerts):
-    """Matched-document paired power/FPR difference (A minus B) with a
-    one-sided 95% lower bound from the paired Wald interval: each document
-    contributes d_i = a_i - b_i, lower = mean(d) - 1.644854 * sd(d)/sqrt(n).
-    Used for the preregistered paired power comparison on AI documents."""
-    a = [int(x) for x in a_alerts]
-    b = [int(x) for x in b_alerts]
-    if len(a) == 0 or len(a) != len(b):
-        raise ValueError("paired inputs must be non-empty and equal length")
-    n = len(a)
-    d = [x - y for x, y in zip(a, b)]
-    diff = sum(d) / n
-    if n == 1:
-        se = 0.0
-    else:
-        mean = diff
-        var = sum((x - mean) ** 2 for x in d) / (n - 1)
-        se = math.sqrt(var) / math.sqrt(n)
-    return {"n": n, "diff": diff, "se": se, "lower_95": diff - 1.644854 * se}
 
 
-def audit_zero_events(alpha, gamma=0.05):
-    """Table 2, row 6 (zero-event audit): the smallest N0 with
-    N0 > log(gamma)/log(1-alpha), so that zero false alerts in N0 independent
-    human documents push the one-sided (1-gamma) Clopper-Pearson limit below
-    alpha. Yields 59 / 299 / 2,995 at gamma=0.05."""
-    if not 0 < alpha < 1:
-        raise ValueError("alpha must be in (0, 1)")
-    if not 0 < gamma < 1:
-        raise ValueError("gamma must be in (0, 1)")
-    return math.floor(math.log(gamma) / math.log(1.0 - alpha)) + 1
 
 
-def reference_tail_size(alpha):
-    """Table 2, row 4: development reference set behind the tail-rank
-    transform, on the order of 10/alpha points beyond the alpha tail
-    (200 / 1,000 / 10,000 at alpha = 0.05 / 0.01 / 0.001)."""
-    if not 0 < alpha < 1:
-        raise ValueError("alpha must be in (0, 1)")
-    return math.ceil(10.0 / alpha)
 
 
-def reference_uniformity_size(eps=0.01, eta=0.05):
-    """Table 2, row 5: DKW uniformity size ceil(log(2/eta)/(2 eps^2)) =
-    18,445 at eps=0.01, eta=0.05."""
-    if not 0 < eps < 1 or not 0 < eta < 1:
-        raise ValueError("eps and eta must be in (0, 1)")
-    return math.ceil(math.log(2.0 / eta) / (2.0 * eps * eps))
 
 
 def table2_requirements(k_actions, alphas=(0.05, 0.01, 0.001), gamma=0.05,
@@ -908,7 +923,7 @@ def _unprocessable_result(construction, alpha, bundle, n_tokens, reason):
     }
 
 
-def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None):
+def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens=None):
     """Construction A: registered family, union bound.
 
     Default allocations are resolution-aware (``default_a_weights``): the
@@ -920,7 +935,7 @@ def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None):
     Zero-weight registered actions are not executed (threshold 0 is
     unreachable; running them would only inflate cost metrics).
     """
-    n_tok = len(text.split())
+    n_tok = n_tokens if n_tokens is not None else len(text.split())
     ok, reason = validity_gate(text)
     if not ok:
         return _unprocessable_result("A", alpha, bundle, n_tok, reason)
@@ -1029,12 +1044,12 @@ def _complete_path_trace(pre, bundle):
     return trace, complete_max, attested_at
 
 
-def screen_b(text, bundle, alpha, pre=None):
+def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
     """Construction B: complete-path calibration, early stopping along route.
 
     Also reports the attestation step tau* (diagnostic only: it needs the
     complete route, which the decision itself never waits for)."""
-    n_tok = len(text.split())
+    n_tok = n_tokens if n_tokens is not None else len(text.split())
     ok, reason = validity_gate(text)
     if not ok:
         return _unprocessable_result("B", alpha, bundle, n_tok, reason)
@@ -1098,7 +1113,7 @@ def screen_b(text, bundle, alpha, pre=None):
     }
 
 
-def screen_simes(text, bundle, alpha, pre=None, corrected=True):
+def screen_simes(text, bundle, alpha, pre=None, corrected=True, n_tokens=None):
     """Simes refinement of the registered family (Proposition 4.8).
 
     The statistic needs the whole ordered rank vector, so every registered
@@ -1109,7 +1124,7 @@ def screen_simes(text, bundle, alpha, pre=None, corrected=True):
     justified under independence or PRDS and is reported for comparison.
     Full computation, no early exit: the resolution requirement sits between
     1/alpha and H_K/alpha, against K/alpha for equal Bonferroni weights."""
-    n_tok = len(text.split())
+    n_tok = n_tokens if n_tokens is not None else len(text.split())
     ok, reason = validity_gate(text)
     if not ok:
         return _unprocessable_result("Simes", alpha, bundle, n_tok, reason)
@@ -1437,12 +1452,17 @@ def save_bundle(bundle, path):
     bundle.save(path)
 
 
-def load_bundle(path):
+def load_bundle(path, require_manifest=False):
     b = CalibrationBundle.load(path)
+    if require_manifest and not b.verify_manifest():
+        raise ValueError(
+            f"calibration bundle is unverified or mismatched: {path}; rebuild it")
     if not b.selfcheck():
-        print(f"[conformal] WARNING: {path} fails the complete-path self-check — "
-              f"stored maxima disagree with the frozen route; rebuild the calibration",
-              file=sys.stderr, flush=True)
+        msg = (f"[conformal] WARNING: {path} fails the complete-path self-check — "
+               f"stored maxima disagree with the frozen route; rebuild the calibration")
+        if require_manifest:
+            raise ValueError(msg)
+        print(msg, file=sys.stderr, flush=True)
     return b
 
 
@@ -1461,19 +1481,26 @@ def cache_path(model_slug, m, n_dev, corpus="imdb", binoculars=False, fastdetect
 
 
 def cache_compatible(path):
-    """True when the cached calibration matches the current configuration.
-    Legacy caches (predating the corpus/detector metadata) are accepted for
-    the default imdb configuration."""
+    """True only when the cache carries a v2 manifest matching the live
+    configuration. Legacy caches are unverified by default; set
+    BURNWATCH_ALLOW_LEGACY_CACHE=1 only for local debugging."""
     meta_path = path + ".json"
     if not os.path.exists(meta_path):
-        return True  # legacy cache; accept it
-    with open(meta_path) as f:
-        meta = json.load(f)
-    return (meta.get("base_model") == BASE_MODEL
-            and meta.get("corpus", "imdb") == CORPUS
-            and meta.get("detectors", DETECTORS) == active_detectors()
-            and meta.get("slop_version", 0) == slop.SLOP_VERSION
-            and meta.get("std_version", 0) == 2)
+        return os.environ.get("BURNWATCH_ALLOW_LEGACY_CACHE") == "1"
+    try:
+        with open(meta_path) as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if meta.get("schema_version") == 2:
+        return meta.get("fingerprint") == config_fingerprint()
+    if os.environ.get("BURNWATCH_ALLOW_LEGACY_CACHE") == "1":
+        return (meta.get("base_model") == BASE_MODEL
+                and meta.get("corpus", "imdb") == CORPUS
+                and meta.get("detectors", DETECTORS) == active_detectors()
+                and meta.get("slop_version", 0) == slop.SLOP_VERSION
+                and meta.get("std_version", 0) == 2)
+    return False
 
 
 def main():

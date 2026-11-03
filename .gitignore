@@ -18,6 +18,11 @@ paper/*.out
 paper/*.toc
 paper/*.pdf
 
-# Paper UI screenshots (tracked despite global *.png)
+# Paper and audit screenshots (tracked despite global *.png)
 !paper/figures/*.png
+!analysis/website-screenshots/*.png
 dist/
+
+burnwatch_jobs.sqlite3
+burnwatch_users.sqlite3
+burnwatch_spool/

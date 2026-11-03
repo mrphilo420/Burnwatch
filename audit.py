@@ -38,6 +38,8 @@ def record(job, *, status, error=None, path=None):
             "alpha": job.get("alpha", result.get("alpha")),
             "construction": job.get("construction", result.get("construction")),
             "calibration_m": result.get("m"),
+            "calibration_fingerprint": result.get("fingerprint"),
+            "versions": result.get("versions"),
         },
         "result": _summary(result),
     }
@@ -54,11 +56,11 @@ def _summary(result):
     """Keep decision evidence while deliberately omitting document content."""
     allowed = {
         "construction", "alpha", "m", "model", "corpus", "matched", "calibration_corpus",
-        "verdict", "elapsed_seconds", "file", "sampling", "A", "S", "B", "rows", "paired",
+        "verdict", "elapsed_seconds", "sampling", "A", "S", "B", "rows", "paired",
+        "fingerprint", "versions",
     }
     out = {key: _jsonable(value) for key, value in result.items() if key in allowed}
-    if "file" in out:
-        out["file"].pop("bytes", None)
+    # Raw filenames are deliberately excluded from the audit record.
     for key in ("A", "S", "B"):
         if isinstance(out.get(key), dict):
             out[key] = {k: _jsonable(v) for k, v in out[key].items() if k != "text"}

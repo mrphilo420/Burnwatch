@@ -1,0 +1,799 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+
+\setlength{\emergencystretch}{3em}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Expect}{\mathbb{E}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\calD}{\mathcal{D}}
+\newcommand{\calA}{\mathcal{A}}
+\newcommand{\calT}{\mathcal{T}}
+\newcommand{\dev}{\mathrm{dev}}
+
+\title{Pathwise false-alert control for adaptive conformal screening\\[2pt]
+\large A proof audit, with a Lean~4 core}
+\author{Analytical note prepared for the review of\\
+\emph{Sequential Testing for AI Text Detection}}
+\date{3 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+The manuscript's two validity constructions rest on a conformal rank lemma and
+a containment of each any-alert event in a calibrated terminal event. This note
+audits both. The manuscript's Lemma~A.1 has \emph{two} proof-level gaps: it
+asserts that the rank of a fixed threshold \(z\) is uniform, which is false (the
+uniform object is the rank of the random test value \(V_0\)), and it asserts the
+tie-domination step without proof. Its ``for every real \(u\)'' must also be
+restricted to \(u\in[0,1]\). The note supplies a tie-tolerant counting proof, a
+freezing lemma that connects document-level exchangeability to score-level
+exchangeability, an exact \(n=m+1\) p-value identity, and a finite-path
+measurability argument. The rank inequality itself is standard
+\cite{bates2023}; the contribution here is the corrected proof and the audit.
+A Lean~4 core in the paper project checks thirteen declarations, all depending
+only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}.
+The guarantee is marginal over calibration draws, for one document at a time,
+conditional on development-frozen scores and routing. It is not a
+calibration-conditional guarantee, a posterior probability, a deployment-wide
+multiplicity guarantee, or an e-process.
+\end{abstract}
+
+\begin{center}
+\setlength{\fboxsep}{9pt}%
+\fbox{\begin{minipage}{0.93\textwidth}
+\small
+\textbf{Scope of the guarantee.} The result concerns \emph{one document at a
+time}. The probability is over the calibration draw, the test draw, and any
+per-document randomization, conditional on development-frozen score maps,
+routing, weights, and error allocation. It is \emph{marginal}: it does not bound
+the false-alert rate conditional on a realized calibration set, a document
+length, a subgroup, or a selected route. A fixed calibration sample can have
+conditional FPR well above \(\alpha\) on a set of calibration draws of small but
+positive probability; the theorem averages over that set. The bound is \emph{not}
+a posterior probability of AI authorship, \emph{not} a calibration-conditional
+guarantee, \emph{not} a family-wise, FDR, or deployment-wide multiplicity
+guarantee over a collection of screened documents, and \emph{not} a token-level
+e-process or a time-uniform betting-martingale guarantee. An alert is a
+screening signal against a specified human-reference distribution, not evidence
+of misconduct.
+
+\textbf{Scope of the Lean core.} The Lean code checks the real-valued,
+successful-score core over a finite measurable path, under an assumed
+score-level exchangeability hypothesis. It does not formalize the text-sampling
+design, the detector scores, the calibration split, the conditional-on-
+\(\calD_{\dev}\) mixture, the policy route, the manuscript's \(-\infty\)
+failure conventions, or any empirical claim. The pilot is not validated by this
+note: its RAID/DetectRL evaluation texts are JSON-wrapped, the human evaluation
+is in-sample, and the cost endpoint is AI-side.
+\end{minipage}}
+\end{center}
+
+\section{Setting and notation}
+
+Let \(n=m+1\ge 1\). Let \((\Omega,\mathcal F,\Prob)\) be a probability space and
+let
+\[
+  V_0,V_1,\ldots,V_m:\Omega\longrightarrow\mathbb R
+\]
+be measurable. Write \(V=(V_0,\ldots,V_m)\). We assume \emph{exchangeability}:
+for every permutation \(\pi\) of \(\{0,\ldots,m\}\), the law of
+\((V_{\pi(0)},\ldots,V_{\pi(m)})\) equals the law of \(V\). Equivalently, for
+every permutation \(\pi\),
+\[
+  \Prob\bigl((V_{\pi(0)},\ldots,V_{\pi(m)})\in B\bigr)
+  =\Prob\bigl((V_0,\ldots,V_m)\in B\bigr)
+  \qquad\text{for every Borel }B\subseteq\mathbb R^{m+1}.
+\]
+
+For \(i=0,\ldots,m\), define the \emph{upper rank}
+\begin{equation}\label{eq:rank}
+  R_i(\omega)=\sum_{j=0}^{m}\ind\{V_j(\omega)\ge V_i(\omega)\}.
+\end{equation}
+The sum counts ties from above and includes the diagonal term \(j=i\), so
+\(1\le R_i\le n\). For a threshold \(x\le V_0(\omega)\), define
+\begin{equation}\label{eq:pathp}
+  p(x;\omega)=\frac{1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge x\}}{m+1}.
+\end{equation}
+The restriction \(x\le V_0(\omega)\) is the domain used below. At
+\(x=V_0(\omega)\) the test coordinate is counted exactly once, so
+\begin{equation}\label{eq:identity}
+  p(V_0(\omega);\omega)
+  =\frac{1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge V_0(\omega)\}}{m+1}
+  =\frac{R_0(\omega)}{n}.
+\end{equation}
+For \(x>V_0(\omega)\) the formula \eqref{eq:pathp} still adds the test
+coordinate while the upper rank does not count it; the path theorem never uses
+that range.
+
+In the manuscript, \(V_0=S_a(X)\) is the score of the test document under a
+registered action \(a\), and \(V_j=S_a(H_j)\) are the scores of the \(m\)
+calibration documents. For Construction~B, \(V_0=M_\pi(X)\) is the complete-path
+maximum of a frozen policy, \(V_j=M_\pi(H_j)\) are the calibration complete-path
+maxima, and the path thresholds are \(M_t=M_{\pi,t}(X)\), the partial maxima.
+The probabilistic content is the exchangeability of the \(m+1\) calibrated
+values---action scores for Construction~A, complete-path maxima for
+Construction~B; the policy-freezing condition and the fixed measurable score
+maps are what make that exchangeability true. Section~\ref{sec:freezing} states
+the bridge.
+
+\section{The tie-tolerant rank lemma}\label{sec:rank}
+
+\begin{theorem}[Tie-tolerant conformal rank]\label{thm:rank}
+For every \(k\in\{0,1,\ldots,n\}\),
+\begin{equation}\label{eq:rankbound}
+  \Prob\{R_0\le k\}\le \frac{k}{n}.
+\end{equation}
+Consequently, for every \(\alpha\in[0,1]\),
+\begin{equation}\label{eq:pbound}
+  \Prob\left\{\frac{R_0}{n}\le\alpha\right\}\le\alpha.
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+For \(\omega\in\Omega\), let
+\[
+  S(\omega)=\{i\in\{0,\ldots,m\}:R_i(\omega)\le k\}.
+\]
+We first prove the deterministic bound
+\begin{equation}\label{eq:cardS}
+  |S(\omega)|\le k\qquad\text{for every }\omega.
+\end{equation}
+If \(S(\omega)=\varnothing\), this is immediate. Otherwise the finite set
+\(\{V_i(\omega):i\in S(\omega)\}\subseteq\mathbb R\) has a minimum; choose
+\(i_0=i_0(\omega)\in S(\omega)\) such that
+\(V_{i_0}(\omega)\le V_i(\omega)\) for every \(i\in S(\omega)\). Then
+\[
+  S(\omega)\subseteq\{j\in\{0,\ldots,m\}:V_j(\omega)\ge V_{i_0}(\omega)\}.
+\]
+The set on the right has cardinality \(R_{i_0}(\omega)\), and
+\(R_{i_0}(\omega)\le k\) because \(i_0\in S(\omega)\). Therefore
+\(|S(\omega)|\le R_{i_0}(\omega)\le k\), proving \eqref{eq:cardS}.
+
+Next, exchangeability gives
+\begin{equation}\label{eq:law}
+  \Prob\{R_i\le k\}=\Prob\{R_0\le k\}
+  \qquad\text{for every }i=0,\ldots,m.
+\end{equation}
+Indeed, let \(\tau=(0\,i)\) be the transposition that swaps \(0\) and \(i\)
+(the identity when \(i=0\)). The map \(v\mapsto v\circ\tau\) preserves the law
+of \(V\). Under this map the \(i\)-th coordinate becomes the \(0\)-th
+coordinate, and the rank functional \eqref{eq:rank} is equivariant:
+\[
+  R_i(v)=R_0(v\circ\tau).
+\]
+Hence \(\Prob\{R_i\le k\}=\Prob\{R_0\circ\tau\le k\}=\Prob\{R_0\le k\}\).
+
+Now sum \eqref{eq:law} over \(i\) and apply linearity of expectation:
+\[
+  n\,\Prob\{R_0\le k\}
+  =\sum_{i=0}^{m}\Prob\{R_i\le k\}
+  =\Expect\left[\sum_{i=0}^{m}\ind\{R_i\le k\}\right]
+  =\Expect|S|
+  \le k,
+\]
+where the last inequality is \eqref{eq:cardS}. Dividing by \(n\) gives
+\eqref{eq:rankbound}.
+
+For \eqref{eq:pbound}, let \(k=\lfloor\alpha n\rfloor\). Since \(R_0\) is an
+integer,
+\[
+  \frac{R_0}{n}\le\alpha
+  \iff R_0\le\alpha n
+  \iff R_0\le k.
+\]
+Therefore
+\[
+  \Prob\left\{\frac{R_0}{n}\le\alpha\right\}
+  =\Prob\{R_0\le k\}
+  \le\frac{k}{n}
+  \le\alpha,
+\]
+because \(k\le\alpha n\). This proves \eqref{eq:pbound}.
+\end{proof}
+
+\begin{lemma}[Exact paper p-value identity]\label{lem:exact}
+With \(n=m+1\),
+\begin{equation}\label{eq:exact}
+  R_0=1+\#\{j\in\{1,\ldots,m\}:V_j\ge V_0\}.
+\end{equation}
+Consequently \(p_a(X)=R_0/(m+1)\) is exactly the manuscript's
+\begin{equation}\label{eq:paperp}
+  p_a(X)=\frac{1+\sum_{j=1}^{m}\ind\{S_a(H_j)\ge S_a(X)\}}{m+1}.
+\end{equation}
+\end{lemma}
+
+\begin{proof}
+In \eqref{eq:rank}, the term \(j=0\) is \(\ind\{V_0\ge V_0\}=1\); the remaining
+terms are exactly the calibration indicators. The identification with
+\eqref{eq:paperp} is the definition of \(V_0,V_j\).
+\end{proof}
+
+\begin{remark}[What changed relative to the manuscript]\label{rem:rank}
+The manuscript's Lemma~A.1 defines the weak upper rank \(\widetilde R(z)\) and
+states that it ``dominates the position in the sorted array,'' hence
+\(\Prob\{\widetilde R(S_a(X))\le k\}\le k/(m+1)\). The inequality is correct,
+but the proof has two independent defects.
+
+\emph{(a) The fixed-threshold uniformity claim is false.} The manuscript writes:
+``For any fixed real \(z\), the rank of \(z\) among the \(m+1\) exchangeable
+values, \(R(z)=1+\sum_{i=0}^{m}\ind\{V_i>z\}\), is a uniformly distributed
+element of \(\{1,\ldots,m+1\}\) whenever the \(V_i\) are almost surely distinct.''
+At a fixed \(z\), \(R(z)\) is a binomial-type count, not the rank of the random
+test coordinate. Take \(m=1\), \(V_0,V_1\) i.i.d.\ uniform on \((0,1)\), and
+\(z=1/2\). Then \(R(z)=1+\ind\{V_0>1/2\}+\ind\{V_1>1/2\}\) takes the values
+\(1,2,3\) with probabilities \(1/4,1/2,1/4\), not \(1/3\) each. Taking
+\(z=-1\) gives \(R(z)=m+2\), outside the claimed range; taking \(z\to+\infty\)
+gives \(R(z)=1\) almost surely. The uniform object is the rank of the random
+test coordinate, \(1+\sum_{j\ne 0}\ind\{V_j>V_0\}\) in the no-ties case, which
+is what Theorem~\ref{thm:rank} uses.
+
+\emph{(b) The tie-domination sentence is also false under adversarial
+tie-breaking.} With values \(\{1,2,2\}\) and \(V_0=2\), the weak upper rank is
+\(\widetilde R=2\), but \(V_0\) can occupy position \(3\) in the sorted array.
+The sentence needs an argument; the minimal-element counting proof above
+supplies one. It does not need a position interpretation at all.
+
+\emph{(c) The quantifier is wrong.} The manuscript states the bound ``for every
+real \(u\).'' Since \(p_a(X)\ge 1/(m+1)>0\), for \(u<0\) the left side is \(0\)
+and the inequality reads \(0\le u\), which is false. The meaningful range is
+\(u\in[0,1]\); the used instances \(\alpha_a=\alpha w_a\) lie in that range
+because \(\alpha\in[0,1]\) and \(0\le w_a\le1\).
+
+Thus Lemma~A.1 has two proof-level gaps, not one, plus a quantifier restriction.
+The rank inequality itself is the standard conservative conformal rank bound
+\cite{bates2023}; the contribution of this note is the explicit tie argument and
+the correction of the proof.
+\end{remark}
+
+\paragraph{Relation to existing work.}
+The inequality in Theorem~\ref{thm:rank} is the conservative conformal rank
+bound of \cite{bates2023}, including the weak inequality for tie handling; it is
+not a new result. The manuscript's Lemma~A.1 targets the same inequality but
+proves it through a fixed-threshold rank, which is the error identified in
+Remark~\ref{rem:rank}. On the formal side, the SteinGate library proves a more
+general swap-invariant version,
+\texttt{SteinGate.Spatial.\allowbreak ExchangeableTupleTieRobust.\allowbreak
+tuplePValue\_\allowbreak size\_\allowbreak control\_\allowbreak
+of\_\allowbreak swap\_\allowbreak invariant}, and no-ties exact-uniformity
+results (\texttt{rank\_uniform\_of\_group\_exchangeable},
+\texttt{rank\_uniform\_of\_exchangeable\_continuous}); the latter require
+almost-sure distinctness and cannot replace the tie-tolerant lemma. The delta
+of this note is the corrected proof, the exact \(n=m+1\) p-value identity, the
+freezing lemma, and the finite-path core.
+
+\section{Freezing: from documents to scores}\label{sec:freezing}
+
+\begin{lemma}[Freezing]\label{lem:freeze}
+Let \(\calD_{\dev}\) be a random element with values in a standard Borel space
+\(\mathsf E\), and let \(f:\mathsf E\times\mathsf D\to\mathbb R\) be measurable,
+where \(\mathsf D\) is the document space. Suppose that, conditional on
+\(\calD_{\dev}\), the document tuple \((H_0,H_1,\ldots,H_m)\) is exchangeable,
+with \(H_0=X\). Set \(V_j=f(\calD_{\dev},H_j)\) for \(j=0,\ldots,m\). Then,
+conditional on \(\calD_{\dev}\), \((V_0,\ldots,V_m)\) is exchangeable; hence it
+is exchangeable unconditionally as well.
+\end{lemma}
+
+\begin{proof}
+Fix a version \(d\) of \(\calD_{\dev}\) and a Borel set
+\(C\subseteq\mathbb R^{m+1}\). For a permutation \(\pi\), the coordinatewise map
+\[
+  \Phi_d(h_0,\ldots,h_m)=\bigl(f(d,h_0),\ldots,f(d,h_m)\bigr)
+\]
+is measurable. Conditional exchangeability of the documents gives
+\begin{align*}
+  &\Prob\bigl((V_{\pi(0)},\ldots,V_{\pi(m)})\in C\mid\calD_{\dev}=d\bigr)\\
+  &\quad=\Prob\bigl((H_{\pi(0)},\ldots,H_{\pi(m)})\in\Phi_d^{-1}C\mid\calD_{\dev}=d\bigr)\\
+  &\quad=\Prob\bigl((H_0,\ldots,H_m)\in\Phi_d^{-1}C\mid\calD_{\dev}=d\bigr),
+\end{align*}
+which equals
+\(\Prob\bigl((V_0,\ldots,V_m)\in C\mid\calD_{\dev}=d\bigr)\). Integrating over
+\(d\) gives the unconditional equality of laws.
+\end{proof}
+
+The deterministic core of Lemma~\ref{lem:freeze}, with a fixed measurable
+\(f:\mathsf D\to\mathbb R\) and an unconditionally exchangeable document tuple,
+is formalized as \texttt{Exchangeable.comp\_real}. The Lean code does not model
+the conditional-on-\(\calD_{\dev}\) mixture; the note supplies that step.
+
+\begin{corollary}[Conformal rank p-value]\label{cor:conformal}
+Fix an action \(a\), and let the score map \(f_a\) be fixed and measurable.
+Set \(V_0=f_a(X)\) and \(V_j=f_a(H_j)\) for \(j=1,\ldots,m\). Under the
+manuscript's Assumption~1 (document-level exchangeability, conditional on the
+development-frozen choices) and the freezing condition of
+Lemma~\ref{lem:freeze},
+\[
+  p_a(X)=\frac{1+\sum_{j=1}^{m}\ind\{f_a(H_j)\ge f_a(X)\}}{m+1}
+\]
+satisfies
+\begin{equation}\label{eq:corconformal}
+  \Prob\{p_a(X)\le\alpha\}\le\alpha
+  \qquad\text{for every }\alpha\in[0,1].
+\end{equation}
+\end{corollary}
+
+\begin{proof}
+By Lemma~\ref{lem:freeze}, the score tuple
+\((V_0,V_1,\ldots,V_m)\) is exchangeable conditional on \(\calD_{\dev}\).
+Apply Theorem~\ref{thm:rank} to the conditional law
+\(\Prob(\,\cdot\mid\calD_{\dev}=d)\) for each \(d\); this gives
+\[
+  \Prob\{p_a(X)\le\alpha\mid\calD_{\dev}=d\}\le\alpha.
+\]
+The event \(\{p_a(X)\le\alpha\}\) is measurable because \(p_a\) is a
+measurable function of the score tuple. Integrating over \(d\),
+\[
+  \Prob\{p_a(X)\le\alpha\}
+  =\int \Prob\{p_a(X)\le\alpha\mid\calD_{\dev}=d\}\,\Prob_{\calD_{\dev}}(dd)
+  \le\alpha.
+\]
+By Lemma~\ref{lem:exact}, \(p_a(X)=R_0/n\), so this is the same bound as
+Theorem~\ref{thm:rank}.
+\end{proof}
+
+\begin{remark}[Exchangeability is not removable]\label{rem:necessary}
+The rank bound fails without exchangeability. Let \(\Omega\) be a one-point
+space with \(P\) its Dirac measure, let \(V_0=1\), and let \(V_i=0\) for
+\(i=1,\ldots,m\). Then \(R_0=1\) and \(R_i=n\) for \(i\ge1\), so
+\[
+  \Prob\{R_0\le1\}=1>\frac{1}{n}
+  \qquad(n\ge2).
+\]
+The vector is not exchangeable: the test coordinate is strictly largest with
+probability one. The same failure occurs if a score map is chosen after seeing
+the calibration sample, for example a map that memorizes
+\(H_1,\ldots,H_m\) and places \(X\) above all of them. This is why the
+development-frozen condition in Assumption~1 is load-bearing, not decorative.
+The two-coordinate version of the Dirac example is formalized as
+\texttt{rank\_superuniform\_hypothesis\_necessary}.
+\end{remark}
+
+\section{Construction A: weighted Bonferroni control}\label{sec:A}
+
+\begin{theorem}[Weighted finite union bound]\label{thm:bonferroni}
+Let \(\calA\) be a finite action set, fixed before the data, and let
+\(w_a\ge0\) for \(a\in\calA\) be fixed constants with
+\(\sum_{a\in\calA}w_a\le1\). Let \(\alpha\in[0,1]\). For each \(a\), let \(p_a\)
+be a \([0,1]\)-valued random variable such that
+\[
+  \Prob\{p_a\le\alpha w_a\}\le\alpha w_a.
+\]
+Then
+\begin{equation}\label{eq:bonf}
+  \Prob\left\{\exists a\in\calA:p_a\le\alpha w_a\right\}\le\alpha.
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+The any-alert event is contained in the union of the action-level events:
+\[
+  \left\{\exists a\in\calA:p_a\le\alpha w_a\right\}
+  \subseteq\bigcup_{a\in\calA}\{p_a\le\alpha w_a\}.
+\]
+The union bound gives
+\[
+  \Prob\left\{\exists a:p_a\le\alpha w_a\right\}
+  \le\sum_{a\in\calA}\Prob\{p_a\le\alpha w_a\}
+  \le\sum_{a\in\calA}\alpha w_a
+  =\alpha\sum_{a\in\calA}w_a
+  \le\alpha.
+\]
+The equality \(\sum_a\alpha w_a=\alpha\sum_a w_a\) and the final inequality use
+\(\alpha\ge0\); the hypothesis \(\alpha\in[0,1]\) also guarantees
+\(\alpha w_a\in[0,1]\), so the per-action hypothesis is in the range where
+Theorem~\ref{thm:rank} applies. No independence between the actions is used;
+the calibration sample may be shared, and the action scores may be arbitrarily
+dependent.
+\end{proof}
+
+\begin{corollary}[Construction A]\label{cor:A}
+Under Assumption~1 and the freezing condition of Lemma~\ref{lem:freeze}, let
+\(\calA\) be the finite registered family and let \(w_a\) be the fixed weights,
+both chosen without using the calibration scores or the test document. Consider
+the procedure that alerts iff some \emph{executed} action \(a\) satisfies
+\(p_a\le\alpha w_a\), where the executed subset and order may be chosen
+adaptively from the observed ranks within \(\calA\). For every
+\(\alpha\in[0,1]\), the any-alert probability is at most \(\alpha\).
+\end{corollary}
+
+\begin{proof}
+Apply Corollary~\ref{cor:conformal} to each action. For every \(a\in\calA\),
+\[
+  \Prob\{p_a\le\alpha w_a\}\le\alpha w_a
+\]
+because \(\alpha w_a\in[0,1]\). The executed set is a subset of the registered
+family, so the any-alert event is contained in the union in
+\eqref{eq:bonf}. Theorem~\ref{thm:bonferroni} gives the bound. The executed
+subset is allowed to be data-dependent; only the registered family and the
+weights must be fixed.
+\end{proof}
+
+\begin{remark}[What is not allowed]\label{rem:A-scope}
+The theorem does not cover weights or a family chosen from the calibration
+ranks or the test document. Reallocating the weight to a data-selected subset,
+or adding an action after seeing the test score, invalidates the per-action
+bound and the union. This is the same condition as the manuscript's
+development-frozen requirement, not an extra assumption of the audit.
+\end{remark}
+
+\section{Construction B: complete-path control}\label{sec:B}
+
+\begin{theorem}[Pathwise complete-path control]\label{thm:path}
+Let \(V_0,\ldots,V_m\) be exchangeable. Let \(\calT\) be a \emph{finite} index
+set (the registered inspection steps), and let \(M_t:\Omega\to\mathbb R\) for
+\(t\in\calT\) be measurable thresholds satisfying
+\begin{equation}\label{eq:prefix}
+  M_t(\omega)\le V_0(\omega)
+  \qquad\text{for every }t\in\calT\text{ and every }\omega.
+\end{equation}
+Define
+\[
+  p_t(\omega)=\frac{1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge M_t(\omega)\}}{m+1}.
+\]
+Then for every \(\alpha\in[0,1]\),
+\begin{equation}\label{eq:pathbound}
+  \Prob\left\{\exists t\in\calT:p_t\le\alpha\right\}\le\alpha.
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+For fixed \(\omega\), the function
+\[
+  x\longmapsto 1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge x\}
+\]
+is nonincreasing in \(x\). Since \(M_t(\omega)\le V_0(\omega)\),
+\[
+  p_t(\omega)
+  =\frac{1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge M_t(\omega)\}}{m+1}
+  \ge\frac{1+\sum_{j=1}^{m}\ind\{V_j(\omega)\ge V_0(\omega)\}}{m+1}
+  =\frac{R_0(\omega)}{n}.
+\]
+Therefore
+\[
+  \left\{\exists t\in\calT:p_t\le\alpha\right\}
+  \subseteq\left\{\frac{R_0}{n}\le\alpha\right\}.
+\]
+The alert event is measurable: \(\calT\) is finite and each \(M_t\) is
+measurable, so it is a finite union of the measurable sets
+\(\{p_t\le\alpha\}\). Taking probabilities and applying
+Theorem~\ref{thm:rank} gives \eqref{eq:pathbound}.
+\end{proof}
+
+\begin{remark}[Measurability and the index set]\label{rem:meas}
+If \(\calT\) is arbitrary and the \(M_t\) are not measurable, the containment is
+still valid but only as an outer-measure bound: the alert event need not be
+measurable, so ``taking probabilities'' is not justified in the standard sense.
+The finite measurable case is the manuscript's application. The Lean code
+states both: \texttt{pathwise\_rank\_superuniform} for a finite index set with
+measurable thresholds, and \texttt{pathwise\_rank\_superuniform\_outer} for the
+arbitrary-index outer-measure form.
+\end{remark}
+
+\begin{remark}[The manuscript's running maximum]\label{rem:running}
+The manuscript defines
+\[
+  M_{\pi,t}(X)=\max_{s\le t}g_{a_s(X)}\bigl(S_{a_s(X)}(X)\bigr),
+  \qquad
+  M_\pi(X)=\max_{1\le s\le T_\pi(X)}g_{a_s(X)}\bigl(S_{a_s(X)}(X)\bigr).
+\]
+For a finite real-valued path \(g_1,\ldots,g_T\), define
+\[
+  \operatorname{runmax}_t(g)(\omega)=\max_{s\le t}g_s(\omega).
+\]
+If \(g_t(\omega)\le V_0(\omega)\) for every \(t\) and \(\omega\), then
+\(\operatorname{runmax}_t(g)\le V_0\), so Theorem~\ref{thm:path} applies. The
+manuscript's \(M_{\pi,t}\) is this object with \(g_t=g_{a_t}(S_{a_t})\) and
+\(V_0=M_\pi\). The Lean code defines \texttt{runningMax} and proves
+\texttt{pathwise\_runningMax\_superuniform}, so \(M_{\pi,t}\) is a Lean object
+rather than only prose.
+\end{remark}
+
+\begin{remark}[Failure, empty, and all-failure routes]\label{rem:inf}
+The manuscript assigns score \(-\infty\) to a detector failure, sets
+\(M_\pi=-\infty\) for an empty route, and obtains \(p^{\rm path}=1\) when every
+executed action fails. Theorem~\ref{thm:path} is stated for real-valued scores.
+The Lean code is real-valued and does not formalize the \(-\infty\) conventions;
+the manuscript's Appendix~A.3 handles them as boundary cases. Concretely,
+replacing \(-\infty\) by any fixed real number below all successful scores
+leaves the ranks and the containment unchanged; the empty route issues no alert;
+and an all-failure route has \(p=1\), so it alerts only at \(\alpha=1\). The
+sentence ``alerts never fire on fully failed routes'' should therefore be read
+as ``for \(\alpha<1\).'' These cases are outside the Lean theorem, and this note
+does not claim otherwise.
+\end{remark}
+
+\begin{remark}[What the theorem does and does not use]\label{rem:path}
+The order-theoretic containment uses only \eqref{eq:prefix}. It does not require
+the path to be a prefix of a frozen policy, does not require the path to be
+independent of the document, and does not require ties to be absent. The path
+may depend on the document through the fixed policy. What the theorem does
+require is that \(V_0\) itself be exchangeable with the calibration values,
+which is the freezing condition: routing, thresholds, and score maps that use
+the calibration sample or the test document's calibration ranks are outside the
+theorem even though the containment may still hold. The distinction between
+``the containment survives'' and ``the guarantee survives'' is the reason
+Proposition~2 needs the freezing sentence.
+\end{remark}
+
+\section{Two containments, not a new principle}\label{sec:unified}
+
+Both proofs have the same two-step shape:
+\begin{enumerate}[leftmargin=*]
+\item choose a terminal event \(E_T\) with \(\Prob(E_T)\le\alpha\); for
+Construction~A, \(E_T=\bigcup_{a\in\calA}\{p_a\le\alpha w_a\}\), controlled by
+the union bound; for Construction~B, \(E_T=\{R_0/n\le\alpha\}\), controlled by
+the rank lemma;
+\item show that the event that the adaptive procedure ever alerts is a subset
+of \(E_T\): for A, the executed set is contained in the registered family; for
+B, the partial maximum is below the terminal maximum.
+\end{enumerate}
+This is an observation about the manuscript's existing proofs, not a new
+theorem. The manuscript's Figure~2 caption already states both containments, and
+Appendix~A.3 already cites \cite{koning2026anytime} for the induced-test
+principle in Construction~B. The two constructions have different terminal
+events---an action union for A and a terminal rank event for B---and they share
+only the manuscript's target, Eq.~(3). The note therefore makes the template
+explicit and does not claim a unified validity principle.
+
+\section{Relation to the manuscript's propositions}\label{sec:relation}
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.26\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.42\textwidth}@{}}
+\toprule
+Manuscript & This note & Status \\
+\midrule
+Lemma~A.1 (conservative conformal rank)
+  & Theorem~\ref{thm:rank}, Lemma~\ref{lem:exact}
+  & Corrected and restricted: the fixed-\(z\) uniformity claim is removed, the tie proof is supplied, and \(u\in[0,1]\). Not the same statement. \\
+Proposition~1 (Construction~A)
+  & Corollary~\ref{cor:A}
+  & Same inequality for the fixed-design core; conditional-on-\(\calD_{\dev}\) by the mixture; fixed family and weights. The executed-subset containment is prose, not Lean. \\
+Proposition~2 (Construction~B)
+  & Theorem~\ref{thm:path}, Remark~\ref{rem:running}
+  & Stronger order-theoretic core (finite measurable path, no prefix requirement); freezing lemma supplies the exchangeability step. \(-\infty\) and empty-route conventions are outside Lean. \\
+Eq.~(3) any-alert target
+  & Events in Theorems~\ref{thm:rank}, \ref{thm:bonferroni}, \ref{thm:path}
+  & Same target, different terminal events: an action union for A and a terminal rank event for B. \\
+Exact p-value \(p_a\)
+  & Lemma~\ref{lem:exact}; \texttt{upperRank\_eq\_\allowbreak one\_add\_\allowbreak calibration}
+  & Closes the \(n=m+1\) bridge between the abstract rank and the manuscript's numerator. \\
+Freezing
+  & Lemma~\ref{lem:freeze}; \texttt{Exchangeable.\allowbreak comp\_real}
+  & Deterministic score-transform part formalized; conditional mixture in prose. \\
+Running maximum
+  & Remark~\ref{rem:running}; \texttt{runningMax}
+  & The manuscript's \(M_{\pi,t}\) is a Lean object. \\
+Necessity
+  & Remark~\ref{rem:necessary}; \texttt{rank\_\allowbreak superuniform\_\allowbreak hypothesis\_\allowbreak necessary}
+  & Shows exchangeability is not removable. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The mathematical content of Propositions~1 and~2 is correct under their stated
+assumptions. Lemma~A.1 has two proof-level gaps: the false fixed-threshold
+uniformity claim and the missing tie argument, plus the \(u\in[0,1]\)
+restriction. Proposition~2 has a presentation gap: its statement includes the
+measurable complete-path score, the finite horizon, and the development-frozen
+policy, but its proof does not spell out the conditional exchangeability
+sentence. The note supplies that sentence in Lemma~\ref{lem:freeze} and
+Corollary~\ref{cor:conformal}. It does not treat the freezing as a new
+probabilistic assumption.
+
+\section{Lean~4 verification}\label{sec:lean}
+
+The combinatorial and measure-theoretic core is formalized in
+\texttt{analysis/lean/}. The sources were first compiled in the gitignored
+SteinGate scratch
+(\texttt{Project SteinGate/\allowbreak tmp\_scratch/\allowbreak aidetector/});
+this is the paper-project copy. The SteinGate library itself is not modified.
+
+\begin{sloppypar}
+\paragraph{Provenance and reproducibility.}
+The build borrows the SteinGate checkout's Lean toolchain and Mathlib oleans.
+The pins are:
+\begin{itemize}[leftmargin=*]
+\item Lean toolchain: \texttt{leanprover/lean4:v4.34.0-rc2}
+\item SteinGate commit: \texttt{b0da94c811c671bd2ced564ef30f87ab7c808e40}
+\item Mathlib revision: \texttt{bbcd1968ee6950abe88b85dba6995da346c4b2a8}
+\end{itemize}
+The file \texttt{analysis/lean/lean-toolchain} records the toolchain;
+\texttt{build.sh} reads \texttt{lake-manifest.json}, compares the toolchain,
+the SteinGate commit, and the Mathlib revision, and fails on drift. The audit
+output is teed to \texttt{.build/audit.log}; the script asserts every audited
+declaration's axiom set and fails on \texttt{sorryAx},
+\texttt{Lean.trustCompiler}, \texttt{sorry}, \texttt{admit},
+\texttt{native\_decide}, or a new \texttt{axiom} declaration.
+\end{sloppypar}
+
+\paragraph{Modules.}
+\begin{sloppypar}
+\small
+\begin{itemize}[leftmargin=*]
+\item \texttt{Rank.lean}: \texttt{upperRank}, \texttt{rankAt},
+\texttt{card\_filter\_upperRank\_le}, \texttt{upperRank\_comp\_perm},
+\texttt{measurable\_upperRank}, \texttt{measurableSet\_upperRank\_le},
+\texttt{Exchangeable}, \texttt{upperRank\_event\_prob\_eq},
+\texttt{rank\_superuniform\_nat}, \texttt{rank\_superuniform},
+\texttt{upperRank\_eq\_one\_add\_calibration}, \texttt{paperPValue},
+\texttt{paperPValue\_eq\_upperRank\_div}, \texttt{Exchangeable.comp\_real},
+\texttt{rank\_superuniform\_hypothesis\_necessary}.
+\item \texttt{Pathwise.lean}: \texttt{pathP}, \texttt{pathP\_antitone},
+\texttt{prefix\_alert\_imp\_terminal\_alert}, \texttt{measurable\_pathP},
+\texttt{measurableSet\_pathAlert}, \texttt{pathwise\_rank\_superuniform},
+\texttt{pathwise\_rank\_superuniform\_outer}, \texttt{runningMax},
+\texttt{pathwise\_runningMax\_superuniform}, \texttt{union\_bound\_weighted},
+\texttt{constructionA\_superuniform}.
+\item \texttt{Main.lean}: the axiom audit over all thirteen declarations.
+\end{itemize}
+\end{sloppypar}
+
+\paragraph{Audit output.}
+The command is
+\begin{verbatim}
+cd analysis/lean
+./build.sh
+\end{verbatim}
+The build prints the following transcript (the live line breaks depend on the
+pretty-printer width; the gate normalizes whitespace before matching):
+{\footnotesize
+\begin{verbatim}
+SteinGate commit: b0da94c811c671bd2ced564ef30f87ab7c808e40
+Mathlib revision: bbcd1968ee6950abe88b85dba6995da346c4b2a8
+Lean toolchain:  leanprover/lean4:v4.34.0-rc2
+
+'SteinGate.AIDetector.card_filter_upperRank_le' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.rank_superuniform_nat' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.rank_superuniform' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.pathwise_rank_superuniform' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.union_bound_weighted' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.constructionA_superuniform' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.upperRank_eq_one_add_calibration' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.paperPValue_eq_upperRank_div' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.Exchangeable.comp_real' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.rank_superuniform_hypothesis_necessary' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.measurableSet_pathAlert' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.pathwise_rank_superuniform_outer' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.pathwise_runningMax_superuniform' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+
+Axiom audit passed: 13 declarations, all on
+[propext, Classical.choice, Quot.sound].
+\end{verbatim}
+}
+The gate asserts the six headline declarations explicitly and checks that every
+audited declaration's set is exactly
+\texttt{[propext, Classical.choice, Quot.sound]}. It also fails on
+\texttt{sorryAx}, \texttt{Lean.trustCompiler}, \texttt{sorry}, \texttt{admit},
+\texttt{native\_decide}, or a new \texttt{axiom} declaration.
+
+\begin{sloppypar}
+\paragraph{Prior formalization.}
+The deterministic counting bound and the first-moment argument duplicate, in
+self-contained form, the SteinGate library theorem
+\texttt{SteinGate.Spatial.\allowbreak ExchangeableTupleTieRobust.\allowbreak
+tuplePValue\_\allowbreak size\_\allowbreak control\_\allowbreak
+of\_\allowbreak swap\_\allowbreak invariant} \cite{steingate}, which assumes
+only swap invariance. They are kept here so the paper's audit is readable
+without importing \texttt{SteinGate.Spatial}. The delta relative to the
+library is the exact p-value identity, the freezing lemma, the path modules, the
+running-maximum object, and the necessity example.
+\end{sloppypar}
+
+\paragraph{What is formalized, and what is not.}
+The Lean code formalizes:
+\begin{itemize}[leftmargin=*]
+\item the deterministic counting bound \(|S|\le k\);
+\item the exchangeability-to-uniform-rank step via a transposition and the
+pushforward measure;
+\item the measure-theoretic first-moment argument
+\(n\Prob(R_0\le k)=\Expect|S|\le k\);
+\item the real-level p-value bound \(p=R_0/n\) for \(\alpha\ge0\);
+\item the exact paper p-value identity for \(n=m+1\);
+\item the deterministic freezing lemma for a fixed measurable score map;
+\item the Dirac necessity example;
+\item the finite measurable path containment, an explicit outer-measure form,
+and the running-maximum corollary;
+\item the weighted union bound and the Construction~A combination.
+\end{itemize}
+It does \emph{not} formalize the document/token model, the specific score
+functions \(S_a\), the calibration split, the conditional-on-\(\calD_{\dev}\)
+mixture (Lemma~\ref{lem:freeze} is prose for that step), the policy route beyond
+the running maximum, the \(-\infty\)/empty-route/all-failure conventions, or the
+empirical claims. The exchangeability hypothesis is an explicit argument of the
+theorems, not something derived from the text-sampling design. The formalization
+therefore checks the fixed-design probabilistic and order-theoretic core of the
+manuscript, not the applied statistics.
+
+\paragraph{Correspondence of notation.}
+In Lean, \texttt{n} is the total number of exchangeable values; instantiate
+\texttt{n = m + 1}. The definition \texttt{upperRank v 0} counts the test
+coordinate and every calibration coordinate with \(V_j\ge V_0\), which is the
+manuscript's numerator; \texttt{upperRank\_eq\_one\_add\_calibration} is
+identity \eqref{eq:exact}. The definition \texttt{rankAt v x} counts every
+coordinate above the threshold \(x\); for \(x\le V_0\) it counts the test
+coordinate plus the calibration coordinates, matching \eqref{eq:pathp}. The
+path theorem assumes \texttt{M t omega <= V 0 omega}, the Lean form of
+\eqref{eq:prefix}, and \texttt{runningMax} is the manuscript's \(M_{\pi,t}\).
+\texttt{pathwise\_rank\_superuniform} has \texttt{[Fintype iota]} and
+\texttt{forall t, Measurable (M t)}; \texttt{pathwise\_rank\_superuniform\_outer}
+drops both and is stated as an outer-measure bound.
+
+\section{Conclusion}\label{sec:conclusion}
+
+The manuscript's rank inequality is true under exchangeability, and the two
+constructions control their any-alert events under the stated freezing
+conditions. The proof of Lemma~A.1 should be replaced: its fixed-threshold
+uniformity sentence is false, its tie-domination sentence is not a proof, and
+its ``for every real \(u\)'' must be restricted to \(u\in[0,1]\). Proposition~2
+should add the conditional exchangeability sentence supplied by
+Lemma~\ref{lem:freeze}; the proposition statement already contains the
+measurability, finite-horizon, and freezing conditions, so this is a
+presentation gap rather than a missing hypothesis. The Lean~4 core checks
+thirteen declarations with only the standard axioms and a build-time audit gate.
+
+The result is deliberately narrow. It is marginal over calibration draws, for
+one document at a time, conditional on development-frozen scores, routing,
+weights, and error allocation. It is not calibration-conditional, not a
+posterior probability, not an e-process or time-uniform guarantee, and not a
+deployment-wide multiplicity guarantee. The empirical claims in \S7 of the
+manuscript are a separate matter: the RAID/DetectRL evaluation texts are
+JSON-wrapped, the human evaluation set is in-sample, and the cost endpoint is
+AI-side. Those defects are addressed in the accompanying technical review. This
+note is a proof audit of the core, not a validation of the detector or the
+pilot.
+
+\begin{thebibliography}{9}
+
+\bibitem[Bates et~al.(2023)]{bates2023}
+Bates, S., Cand\`es, E., Lei, L., Romano, Y., Sesia, M.:
+Testing for outliers with conformal p-values.
+The Annals of Statistics \textbf{51}(1), 149--178 (2023).
+\url{https://doi.org/10.1214/22-AOS2244}
+
+\bibitem[Koning and van Meer(2026)]{koning2026anytime}
+Koning, N.W., van Meer, S.:
+Anytime validity is free: inducing sequential tests.
+Journal of the Royal Statistical Society Series B: Statistical Methodology,
+qkag050 (2026).
+\url{https://doi.org/10.1093/jrsssb/qkag050}
+
+\bibitem[SteinGate(2026)]{steingate}
+SteinGate project:
+\texttt{SteinGate.Spatial.ExchangeableTupleTieRobust}, commit
+\texttt{b0da94c811c671bd2ced564ef30f87ab7c808e40}.
+Formalization library, 2026.
+
+\end{thebibliography}
+
+\end{document}

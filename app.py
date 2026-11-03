@@ -16,20 +16,79 @@ import time
 import traceback
 import uuid
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, has_request_context, jsonify, redirect, render_template, request, session
 
 import audit
 import conformal as C
 import data
 import docutils
+from burnwatch.jobs import JobStore
+from burnwatch import auth, payloads
+from burnwatch.service import screen_document, verdict_for
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+AUTH_REQUIRED = os.environ.get("BURNWATCH_AUTH") == "1"
+app.secret_key = os.environ.get("BURNWATCH_SECRET_KEY") or secrets.token_hex(32)
+USERS_DB = os.environ.get("BURNWATCH_USERS_DB", "burnwatch_users.sqlite3")
+
+
+API_TOKEN = os.environ.get("BURNWATCH_API_TOKEN")
+
+
+@app.before_request
+def _require_api_token():
+    if API_TOKEN and request.path.startswith("/api/"):
+        header = request.headers.get("Authorization", "")
+        if header == f"Bearer {API_TOKEN}":
+            return None
+        return jsonify({"error": "unauthorized"}), 401
+    if not AUTH_REQUIRED:
+        return None
+    if request.path.startswith("/static/") or request.path in ("/login", "/logout"):
+        return None
+    if not session.get("user"):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "authentication required"}), 401
+        return redirect("/login")
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("_csrf")
+        if not supplied or supplied != session.get("csrf"):
+            return jsonify({"error": "invalid CSRF token"}), 403
+    return None
+
+
+@app.after_request
+def _security_headers(response):
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 CFG = {}
 bundles = {}                      # {(model, corpus, binoculars): CalibrationBundle}
 bundle_lock = threading.Lock()
 calibration_state = {"status": "missing", "detail": "", "done": 0, "total": 0,
                      "model": None, "corpus": None}
+job_store = JobStore(os.environ.get("BURNWATCH_JOBS_DB", "burnwatch_jobs.sqlite3"))
+
+DEFAULT_APP_CONFIG = {
+    "port": 5010,
+    "host": "127.0.0.1",
+    "m": 4000,
+    "n_dev": 50,
+    "base_model": "gpt2",
+    "corpus": "realdet",
+    "binoculars": False,
+    "fastdetect": False,
+    "device": "auto",
+    "cache_dir": os.path.expanduser("~/.cache"),
+    "audit_log": os.environ.get("BURNWATCH_AUDIT_LOG", "audit_log.jsonl"),
+    "start_worker": os.environ.get("BURNWATCH_NO_WORKER") != "1",
+}
+_initialized = False
+_worker_started = False
 
 
 def _parse_alpha(value):
@@ -62,19 +121,44 @@ MODELS = [
 
 job_queue = []
 queue_cond = threading.Condition()
-jobs = {}
+jobs = job_store.memory
 
-MIN_TEXT_WORDS = 20
+MIN_TEXT_WORDS = C.MIN_TOKENS
 MAX_TEXT_WORDS = 2000
 DEFAULT_SAMPLE_WINDOW_WORDS = 900
 JOB_TIMEOUT = 3600
 
 
 def active_job_detail():
-    for j in jobs.values():
-        if j["status"] not in ("done", "error"):
+    for j in job_store.active():
+        if j["status"] not in ("done", "error", "cancelled", "timed_out"):
             return f"{j.get('kind', 'job')}: {j.get('detail') or j['status']}"
     return None
+
+
+def _submit_job(job):
+    """Register, check the single-active invariant, and enqueue atomically.
+
+    The job is visible to /api/job immediately after this returns. Document
+    text is kept only in the in-memory job; SQLite stores metadata/results.
+    """
+    with queue_cond:
+        if job_store.active():
+            return None
+        job["id"] = uuid.uuid4().hex
+        job["status"] = "queued"
+        job["detail"] = job.get("detail") or "Queued…"
+        job["created"] = time.time()
+        job["config"] = {
+            "model": C.BASE_MODEL, "corpus": CFG.get("corpus", C.CORPUS),
+            "binoculars": C.USE_BINOCULARS, "fastdetect": C.USE_FASTDETECT,
+        }
+        job["user_id"] = session.get("user") if has_request_context() else None
+        job["payload_path"] = payloads.write_payload(job["id"], job)
+        job_store.register(job)
+        job_queue.append(job)
+        queue_cond.notify()
+    return job["id"]
 
 
 def effective_binoculars(model, requested):
@@ -125,7 +209,7 @@ def ensure_bundle(model, corpus, binoculars, fastdetect, build=True):
             return bundles[(model, corpus, binoculars, fastdetect)]
     path = C.cache_path(model.replace("/", "_"), CFG["m"], CFG["n_dev"], corpus, binoculars, fastdetect)
     if os.path.exists(path) and C.cache_compatible(path):
-        b = C.load_bundle(path)
+        b = C.load_bundle(path, require_manifest=True)
         with bundle_lock:
             bundles[(model, corpus, binoculars, fastdetect)] = b
         calibration_state.update(status="ready", model=model, corpus=corpus,
@@ -136,29 +220,6 @@ def ensure_bundle(model, corpus, binoculars, fastdetect, build=True):
     raise ConnectionError(
         f"Calibration for {model}/{corpus} is not built yet. Select the model in the Screen tab "
         f"to build it (first use takes a few minutes).")
-
-
-def verdict_for(res):
-    if res.get("unprocessable"):
-        return {
-            "label": "Unprocessable: needs human review",
-            "level": "referral",
-            "note": "The document failed the validity gate before scoring, so no "
-                    "conformal evidence exists. Neither an alert nor an acquittal: "
-                    "refer it to human review. Scoring proceeds only for documents "
-                    "that pass the gate, at the full level-α budget.",
-        }
-    if res["alert"]:
-        return {
-            "label": "Alert: flag for review",
-            "level": "alert",
-            "note": "The document departed from the human reference distribution at the requested false-alert level. This flags the document for review; it does not by itself establish AI authorship or misconduct.",
-        }
-    return {
-        "label": "No alert: insufficient evidence",
-        "level": "clear",
-        "note": "No executed action crossed its conformal boundary. The document retains an insufficient-evidence status; non-rejection does not certify human authorship.",
-    }
 
 
 def sample_upload_text(text, mode="prefix", seed=None, window_words=DEFAULT_SAMPLE_WINDOW_WORDS):
@@ -221,36 +282,33 @@ def run_file_screen(job):
 
     slop_report = C.slop.scan(text)
     pre = C.action_scores_for(text) if C.validity_gate(text)[0] else None
-    ra = C.screen_a(text, b, job["alpha"], pre=pre)
-    ra["verdict"] = verdict_for(ra)
-    rs = C.screen_simes(text, b, job["alpha"], pre=pre)
-    rs["verdict"] = verdict_for(rs)
-    rb = C.screen_b(text, b, job["alpha"], pre=pre)
-    rb["verdict"] = verdict_for(rb)
-    res = {
-        "construction": "both",
-        "alpha": job["alpha"],
-        "m": b.m,
-        "A": ra,
-        "S": rs,
-        "B": rb,
-        "slop": slop_report,
-        "text": text,
-        "file": {"name": job["file_name"], "n_words": n_words,
-                 "original_words": original_words, "truncated": truncated},
-        "sampling": sampling,
-        "elapsed_seconds": round(time.time() - job["created"], 1),
-    }
-    job["result"] = res
+    n_tokens = C.count_tokens(text)
+    res = screen_document(text, b, job["alpha"], construction="both", pre=pre,
+                          n_tokens=n_tokens)
+    res["slop"] = slop_report
+    res["text"] = text
+    res["file"] = {"name": job["file_name"], "n_words": n_words,
+                   "original_words": original_words, "truncated": truncated}
+    res["sampling"] = sampling
+    res["elapsed_seconds"] = round(time.time() - job["created"], 1)
+    job["result"] = _decorate_result(res, b)
+
+
+def _decorate_result(res, bundle):
+    res["model"] = C.BASE_MODEL
+    res["corpus"] = CFG.get("corpus") or C.CORPUS
+    res["fingerprint"] = bundle.stored_fingerprint or bundle.fingerprint
+    res["versions"] = C.environment_provenance()
+    return res
 
 
 def verified_bundle(build=False):
     """Load the bundle for the current config and refuse to score against a
     mismatched calibration (the benchmark-vs-screen class of bug)."""
     b = ensure_bundle(C.BASE_MODEL, CFG["corpus"], C.USE_BINOCULARS, C.USE_FASTDETECT, build=build)
-    if b.fingerprint != C.config_fingerprint():
+    if not b.verify_manifest():
         raise ConnectionError(
-            "Calibration bundle does not match the current configuration "
+            "Calibration bundle is unverified or does not match the current configuration "
             "(score map or route changed after it was built). Reselect the model/corpus "
             "to rebuild it before screening.")
     return b
@@ -265,31 +323,13 @@ def run_screen(job):
     slop_report = C.slop.scan(job["text"])
     # never spend a forward pass on a document the validity gate rejects
     pre = C.action_scores_for(job["text"]) if C.validity_gate(job["text"])[0] else None
-    if job["construction"] == "both":
-        ra = C.screen_a(job["text"], b, job["alpha"], pre=pre)
-        ra["verdict"] = verdict_for(ra)
-        rs = C.screen_simes(job["text"], b, job["alpha"], pre=pre)
-        rs["verdict"] = verdict_for(rs)
-        rb = C.screen_b(job["text"], b, job["alpha"], pre=pre)
-        rb["verdict"] = verdict_for(rb)
-        res = {"construction": "both", "alpha": job["alpha"], "m": b.m, "A": ra,
-               "S": rs, "B": rb, "slop": slop_report}
-    elif job["construction"] == "A":
-        res = C.screen_a(job["text"], b, job["alpha"], pre=pre)
-        res["verdict"] = verdict_for(res)
-        res["slop"] = slop_report
-    elif job["construction"] == "Simes":
-        res = C.screen_simes(job["text"], b, job["alpha"], pre=pre)
-        res["verdict"] = verdict_for(res)
-        res["slop"] = slop_report
-    else:
-        res = C.screen_b(job["text"], b, job["alpha"], pre=pre)
-        res["verdict"] = verdict_for(res)
-        res["slop"] = slop_report
-    if job["construction"] == "both":
-        res["text"] = job["text"]
+    n_tokens = C.count_tokens(job["text"])
+    res = screen_document(job["text"], b, job["alpha"],
+                          construction=job.get("construction", "both"), pre=pre,
+                          n_tokens=n_tokens)
+    res["slop"] = slop_report
     res["elapsed_seconds"] = round(time.time() - job["created"], 1)
-    job["result"] = res
+    job["result"] = _decorate_result(res, b)
 
 
 def run_benchmark(job):
@@ -339,13 +379,23 @@ def run_model_switch(job):
     }
 
 
+def _audit_safely(job, *, status, error=None):
+    """Audit logging must never kill the only worker."""
+    try:
+        audit.record(job, status=status, error=error, path=CFG.get("audit_log"))
+    except Exception:
+        print(f"[job:{job.get('id')}] WARNING: audit write failed\n{traceback.format_exc()}",
+              flush=True)
+
+
 def worker():
     while True:
         with queue_cond:
             while not job_queue:
                 queue_cond.wait()
             job = job_queue.pop(0)
-        jobs[job["id"]] = job
+        job["status"] = "running"
+        job_store.update(job)
         try:
             if job["kind"] == "screen":
                 run_screen(job)
@@ -356,24 +406,49 @@ def worker():
             elif job["kind"] == "model":
                 run_model_switch(job)
             job["status"] = "done"
-            audit.record(job, status="done", path=CFG.get("audit_log"))
-            print(f"[job:{job['id']}] {job['kind']} done in {job['result']['elapsed_seconds']}s", flush=True)
+            job_store.update(job)
+            _audit_safely(job, status="done")
+            elapsed = (job.get("result") or {}).get("elapsed_seconds", 0)
+            print(f"[job:{job['id']}] {job['kind']} done in {elapsed}s", flush=True)
         except Exception as exc:
             job["status"] = "error"
             job["error"] = str(exc)
-            audit.record(job, status="error", error=exc, path=CFG.get("audit_log"))
+            job_store.update(job)
+            _audit_safely(job, status="error", error=exc)
             print(f"[job:{job['id']}] FAILED\n{traceback.format_exc()}", flush=True)
-        with queue_cond:
-            if len(jobs) > 20:
-                stale = [jid for jid, j in jobs.items()
-                         if j["status"] in ("done", "error") and jid != job["id"]]
-                for jid in stale[: len(jobs) - 20]:
-                    del jobs[jid]
+        job_store.prune(20)
 
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    if AUTH_REQUIRED and "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    return render_template("index.html", csrf_token=session.get("csrf", ""))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not AUTH_REQUIRED:
+        return redirect("/")
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    error = None
+    if request.method == "POST":
+        if request.form.get("_csrf") != session.get("csrf"):
+            error = "Session expired. Try again."
+        elif auth.verify(request.form.get("username", ""), request.form.get("password", ""), USERS_DB):
+            session["user"] = request.form.get("username", "")
+            session["csrf"] = secrets.token_hex(16)
+            return redirect("/")
+        else:
+            error = "Invalid username or password."
+    return render_template("login.html", csrf_token=session.get("csrf", ""), error=error)
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    return redirect("/login")
 
 
 @app.get("/api/status")
@@ -391,10 +466,14 @@ def api_status():
     cal["n_actions"] = len(C.active_detectors()) * len(C.BUDGETS)
     cal["resolution"] = C.resolution_table(CFG["m"])
     cal["models"] = MODELS
+    def _cache_ready(model, corpus, bino, fast):
+        p = C.cache_path(model.replace("/", "_"), CFG["m"], CFG["n_dev"],
+                         corpus, bino, fast)
+        return os.path.exists(p) and C.cache_compatible(p)
+
     cal["models_ready"] = {
-        m: os.path.exists(C.cache_path(m.replace("/", "_"), CFG["m"], CFG["n_dev"],
-                                       CFG["corpus"], effective_binoculars(m, True),
-                                       effective_fastdetect(m, True)))
+        m: _cache_ready(m, CFG["corpus"], effective_binoculars(m, True),
+                        effective_fastdetect(m, True))
         for m in MODELS
     }
     cal["corpora"] = data.ALL_CORPORA
@@ -402,8 +481,7 @@ def api_status():
     cal["fingerprint"] = _active.fingerprint if _active else None
     cal["diagnostics"] = _active.diagnostics() if _active else None
     cal["corpora_ready"] = {
-        c: os.path.exists(C.cache_path(C.BASE_MODEL.replace("/", "_"), CFG["m"], CFG["n_dev"],
-                                       c, C.USE_BINOCULARS, C.USE_FASTDETECT))
+        c: _cache_ready(C.BASE_MODEL, c, C.USE_BINOCULARS, C.USE_FASTDETECT)
         for c in data.ALL_CORPORA + ["imdb"]
     }
     return jsonify({
@@ -412,7 +490,7 @@ def api_status():
         "model": C.BASE_MODEL,
         "corpus": C.CORPUS,
         "calibration": cal,
-        "busy": any(j["status"] not in ("done", "error") for j in jobs.values()),
+        "busy": bool(job_store.active()),
     })
 
 
@@ -430,7 +508,9 @@ def api_audit():
 
 @app.post("/api/detect")
 def api_detect():
-    payload = request.get_json(force=True)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "JSON object body required."}), 400
     text = (payload.get("text") or "").strip()
     n_words = len(text.split())
     if n_words < MIN_TEXT_WORDS:
@@ -447,7 +527,7 @@ def api_detect():
         return jsonify({"error": str(exc)}), 400
 
     with queue_cond:
-        if any(j["status"] not in ("done", "error") for j in jobs.values()):
+        if job_store.active():
             return jsonify({"error": "Another screening is already running. Please wait."}), 409
 
     if calibration_state["status"] in ("loading", "scoring", "downloading"):
@@ -457,25 +537,19 @@ def api_detect():
     if calibration_state["status"] != "ready":
         return jsonify({"error": "Calibration not ready."}), 409
 
-    job = {
-        "id": uuid.uuid4().hex[:8],
-        "kind": "screen",
-        "text": text,
-        "construction": construction,
-        "alpha": alpha,
-        "status": "queued",
-        "detail": "Queued…",
-        "created": time.time(),
-    }
-    with queue_cond:
-        job_queue.append(job)
-        queue_cond.notify()
-    return jsonify({"job_id": job["id"]})
+    job = {"kind": "screen", "text": text, "construction": construction,
+           "alpha": alpha, "detail": "Queued…"}
+    job_id = _submit_job(job)
+    if job_id is None:
+        return jsonify({"error": "Another screening is already running. Please wait."}), 409
+    return jsonify({"job_id": job_id})
 
 
 @app.post("/api/benchmark")
 def api_benchmark():
-    payload = request.get_json(force=True)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "JSON object body required."}), 400
     corpus = (payload.get("corpus") or "").strip()
     if corpus not in data.ALL_CORPORA + ["binoc-all"]:
         return jsonify({"error": f"corpus must be one of {', '.join(data.ALL_CORPORA + ['binoc-all'])}."}), 400
@@ -485,7 +559,7 @@ def api_benchmark():
         return jsonify({"error": str(exc)}), 400
 
     with queue_cond:
-        if any(j["status"] not in ("done", "error") for j in jobs.values()):
+        if job_store.active():
             return jsonify({"error": "Another job is already running. Please wait.",
                             "active_job": active_job_detail()}), 409
 
@@ -496,24 +570,19 @@ def api_benchmark():
     if calibration_state["status"] != "ready":
         return jsonify({"error": "Calibration not ready."}), 409
 
-    job = {
-        "id": uuid.uuid4().hex[:8],
-        "kind": "benchmark",
-        "corpus": corpus,
-        "n": n,
-        "status": "queued",
-        "detail": "Queued…",
-        "created": time.time(),
-    }
-    with queue_cond:
-        job_queue.append(job)
-        queue_cond.notify()
-    return jsonify({"job_id": job["id"]})
+    job = {"kind": "benchmark", "corpus": corpus, "n": n, "detail": "Queued…"}
+    job_id = _submit_job(job)
+    if job_id is None:
+        return jsonify({"error": "Another job is already running. Please wait.",
+                        "active_job": active_job_detail()}), 409
+    return jsonify({"job_id": job_id})
 
 
 @app.post("/api/model")
 def api_model():
-    payload = request.get_json(force=True)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "JSON object body required."}), 400
     model = (payload.get("model") or "").strip()
     if model not in MODELS:
         return jsonify({"error": f"Unknown model '{model}'."}), 400
@@ -527,24 +596,17 @@ def api_model():
             "m": CFG["m"], "n_actions": len(C.active_detectors()) * len(C.BUDGETS)}})
 
     with queue_cond:
-        if any(j["status"] not in ("done", "error") for j in jobs.values()):
+        if job_store.active():
             return jsonify({"error": "Another job is already running. Please wait.",
                             "active_job": active_job_detail()}), 409
 
-    job = {
-        "id": uuid.uuid4().hex[:8],
-        "kind": "model",
-        "model": model,
-        "binoculars": binoculars,
-        "fastdetect": fastdetect,
-        "status": "queued",
-        "detail": "Queued…",
-        "created": time.time(),
-    }
-    with queue_cond:
-        job_queue.append(job)
-        queue_cond.notify()
-    return jsonify({"job_id": job["id"]})
+    job = {"kind": "model", "model": model, "binoculars": binoculars,
+           "fastdetect": fastdetect, "detail": "Queued…"}
+    job_id = _submit_job(job)
+    if job_id is None:
+        return jsonify({"error": "Another job is already running. Please wait.",
+                        "active_job": active_job_detail()}), 409
+    return jsonify({"job_id": job_id})
 
 
 @app.post("/api/upload")
@@ -573,7 +635,7 @@ def api_upload():
         return jsonify({"error": str(exc)}), 400
 
     with queue_cond:
-        if any(j["status"] not in ("done", "error") for j in jobs.values()):
+        if job_store.active():
             return jsonify({"error": "Another job is already running — please wait.",
                             "active_job": active_job_detail()}), 409
     if calibration_state["status"] in ("loading", "scoring", "downloading"):
@@ -583,42 +645,94 @@ def api_upload():
     if calibration_state["status"] != "ready":
         return jsonify({"error": "Calibration not ready."}), 409
 
-    job = {
-        "id": uuid.uuid4().hex[:8],
-        "kind": "file",
-        "file_name": name,
-        "file_bytes": data,
-        "alpha": alpha,
-        "sampling": sampling,
-        "sampling_seed": sampling_seed,
-        "window_words": window_words,
-        "status": "queued",
-        "detail": "Queued…",
-        "created": time.time(),
-    }
-    with queue_cond:
-        job_queue.append(job)
-        queue_cond.notify()
-    return jsonify({"job_id": job["id"]})
+    job = {"kind": "file", "file_name": name, "file_bytes": data,
+           "alpha": alpha, "sampling": sampling, "sampling_seed": sampling_seed,
+           "window_words": window_words, "detail": "Queued…"}
+    job_id = _submit_job(job)
+    if job_id is None:
+        return jsonify({"error": "Another job is already running — please wait.",
+                        "active_job": active_job_detail()}), 409
+    return jsonify({"job_id": job_id})
+
+
+def _public_result(result):
+    """Strip document text and raw filenames from a job result."""
+    if not isinstance(result, dict):
+        return result
+    out = dict(result)
+    out.pop("text", None)
+    for key in ("A", "S", "B"):
+        if isinstance(out.get(key), dict):
+            out[key] = {k: v for k, v in out[key].items() if k != "text"}
+    file_meta = out.get("file")
+    if isinstance(file_meta, dict):
+        out["file"] = {k: file_meta.get(k) for k in
+                       ("n_words", "original_words", "truncated") if k in file_meta}
+    return out
 
 
 @app.get("/api/job/<job_id>")
 def api_job(job_id):
-    job = jobs.get(job_id)
+    job = job_store.get(job_id, user_id=session.get("user") if has_request_context() else None)
     if job is None:
         return jsonify({"error": "job not found"}), 404
     resp = {"status": job["status"], "detail": job.get("detail"), "created": job.get("created")}
     resp["elapsed"] = round(time.time() - job.get("created", time.time()))
-    if job["status"] not in ("done", "error") and resp["elapsed"] > JOB_TIMEOUT:
-        resp["status"] = "error"
-        resp["error"] = (f"Job timed out after {resp['elapsed']}s. The worker is still running in the "
-                         f"background; check /tmp/screen-web.log or retry after it finishes.")
-        return jsonify(resp)
+    if job["status"] not in ("done", "error", "cancelled", "timed_out") and resp["elapsed"] > JOB_TIMEOUT:
+        resp["status"] = "timed_out"
+        resp["error"] = (f"Job exceeded the {JOB_TIMEOUT}s client wait limit; "
+                         f"the worker may still be finishing. Retry after it completes.")
+        return jsonify(resp), 504
     if job["status"] == "done":
-        resp["result"] = job["result"]
-    if job["status"] == "error":
+        resp["result"] = _public_result(job.get("result"))
+    if job["status"] in ("error", "timed_out"):
         resp["error"] = job.get("error")
     return jsonify(resp)
+
+
+def create_app(config=None):
+    """Configure the engine and start the single worker exactly once.
+
+    This is the WSGI/deployment entry point. Tests that import ``app`` do not
+    call it and therefore do not start a worker or load model weights.
+    """
+    global _initialized, _worker_started
+    if _initialized:
+        return app
+    cfg = dict(DEFAULT_APP_CONFIG)
+    cfg.update(config or {})
+    CFG.clear()
+    CFG.update(cfg)
+    C.BASE_MODEL = cfg["base_model"]
+    C.DEVICE = C.get_device(cfg["device"])
+    C.CACHE_DIR = cfg["cache_dir"]
+    C.CORPUS = cfg["corpus"]
+    C.USE_BINOCULARS = effective_binoculars(cfg["base_model"], cfg["binoculars"])
+    C.USE_FASTDETECT = effective_fastdetect(cfg["base_model"], cfg["fastdetect"])
+    os.environ["XDG_CACHE_HOME"] = cfg["cache_dir"]
+
+    print(f"[app] conformal engine · {C.BASE_MODEL} on {C.DEVICE} · corpus={C.CORPUS} "
+          f"m={cfg['m']} dev={cfg['n_dev']} binoculars={C.USE_BINOCULARS} "
+          f"fastdetect={C.USE_FASTDETECT}", flush=True)
+    print("[app] models: " + ", ".join(MODELS), flush=True)
+    try:
+        ensure_bundle(C.BASE_MODEL, C.CORPUS, C.USE_BINOCULARS, C.USE_FASTDETECT, build=False)
+        print("[app] calibration loaded from cache", flush=True)
+    except (ConnectionError, ValueError):
+        print("[app] no compatible calibration cache; building at startup", flush=True)
+        _submit_job({
+            "kind": "model",
+            "model": C.BASE_MODEL,
+            "binoculars": C.USE_BINOCULARS,
+            "fastdetect": C.USE_FASTDETECT,
+            "detail": "Building calibration at startup…",
+        })
+    if cfg.get("start_worker", True) and not _worker_started:
+        job_store.fail_orphans()
+        threading.Thread(target=worker, daemon=True).start()
+        _worker_started = True
+    _initialized = True
+    return app
 
 
 if __name__ == "__main__":
@@ -640,38 +754,13 @@ if __name__ == "__main__":
     parser.add_argument("--cache-dir", default=os.path.expanduser("~/.cache"))
     parser.add_argument("--audit-log", default=os.environ.get("BURNWATCH_AUDIT_LOG", "audit_log.jsonl"),
                         help="append-only JSONL audit log path")
+    parser.add_argument("--no-worker", action="store_true",
+                        help="web tier only; run python -m burnwatch.worker separately")
     args = parser.parse_args()
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not os.environ.get("BURNWATCH_ALLOW_REMOTE"):
+        parser.error("refusing non-loopback --host without BURNWATCH_ALLOW_REMOTE=1")
 
-    CFG.update(vars(args))
-    C.BASE_MODEL = args.base_model
-    C.DEVICE = C.get_device(args.device)
-    C.CACHE_DIR = args.cache_dir
-    C.CORPUS = args.corpus
-    C.USE_BINOCULARS = effective_binoculars(args.base_model, args.binoculars)
-    C.USE_FASTDETECT = effective_fastdetect(args.base_model, args.fastdetect)
-    os.environ["XDG_CACHE_HOME"] = args.cache_dir
-
-    print(f"[app] conformal engine · {C.BASE_MODEL} on {C.DEVICE} · corpus={C.CORPUS} "
-          f"m={args.m} dev={args.n_dev} binoculars={C.USE_BINOCULARS} fastdetect={C.USE_FASTDETECT}", flush=True)
-    print("[app] models: " + ", ".join(MODELS), flush=True)
-    try:
-        ensure_bundle(C.BASE_MODEL, C.CORPUS, C.USE_BINOCULARS, C.USE_FASTDETECT, build=False)
-        print("[app] calibration loaded from cache", flush=True)
-    except ConnectionError:
-        print("[app] no compatible calibration cache; building at startup", flush=True)
-        startup_job = {
-            "id": uuid.uuid4().hex[:8],
-            "kind": "model",
-            "model": C.BASE_MODEL,
-            "binoculars": C.USE_BINOCULARS,
-            "fastdetect": C.USE_FASTDETECT,
-            "status": "queued",
-            "detail": "Building calibration at startup…",
-            "created": time.time(),
-        }
-        with queue_cond:
-            job_queue.append(startup_job)
-            queue_cond.notify()
-
-    threading.Thread(target=worker, daemon=True).start()
+    cfg = vars(args)
+    cfg["start_worker"] = not cfg.pop("no_worker", False)
+    create_app(cfg)
     app.run(host=args.host, port=args.port, debug=False)

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Burnwatch · Sign in</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  .login-wrap{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--canvas)}
+  .login-card{width:100%;max-width:380px;background:var(--surface-tile-2);border:1px solid var(--hairline);
+    border-radius:16px;padding:32px;box-shadow:rgba(0,0,0,.5) 0 8px 24px}
+  .login-card h1{font-size:26px;margin-bottom:6px}
+  .login-card p{color:var(--body-muted);font-size:14px;margin-bottom:22px}
+  .login-card label{display:block;font-size:12px;text-transform:uppercase;letter-spacing:1.4px;
+    color:var(--body-muted);margin:14px 0 6px}
+  .login-card input{width:100%;background:var(--canvas);border:1px solid var(--hairline);border-radius:9999px;
+    padding:12px 16px;color:var(--text-base);font-size:15px;outline:none}
+  .login-card input:focus{border-color:var(--primary)}
+  .login-card button{width:100%;margin-top:22px}
+  .login-error{color:var(--red);font-size:13px;margin-top:12px}
+</style>
+</head>
+<body>
+<main class="login-wrap">
+  <form class="login-card" method="post" action="/login">
+    <h1>Burnwatch</h1>
+    <p>Sign in to screen documents.</p>
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-primary" type="submit">Sign in</button>
+    {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
+  </form>
+</main>
+</body>
+</html>
