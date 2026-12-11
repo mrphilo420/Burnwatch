@@ -22,6 +22,7 @@
 \newtheorem{proposition}{Proposition}
 \newtheorem{assumption}{Assumption}
 \newtheorem{lemma}{Lemma}[section]
+\newtheorem{remark}[lemma]{Remark}
 \newcommand{\Prob}{\mathbb{P}}
 \newcommand{\Expect}{\mathbb{E}}
 \newcommand{\ind}{\mathbf{1}}
@@ -57,14 +58,14 @@
 
 \begin{document}
 
-\newcommand{\proposaltitle}{Sequential Testing for AI Text Detection: From Sample-Complexity Bounds to Conformal Guarantees}
-\newcommand{\proposalsubtitle}{A research proposal for cost-aware, within-document method selection}
-\newcommand{\proposalkeywords}{AI-generated text detection, sequential testing, conformal calibration, sample complexity, adaptive method selection, false-positive control}
+\newcommand{\proposaltitle}{Pathwise False-Alert Control for Adaptive Within-Document Screening: Two Conformal Constructions}
+\newcommand{\proposalsubtitle}{A methodological note on reference-population deviation screening}
+\newcommand{\proposalkeywords}{conformal calibration, sequential screening, false-alert control, reference-population deviation, multiple testing, reproducibility}
 
-\newcommand{\proposalabstract}{We propose a protocol for deciding how much text to inspect and which detector to run before flagging a document for review or stopping without an alert. Researchers have developed sample-complexity bounds, length-aware conformal calibration, and sequential betting tests for document streams. We study adaptive inspection within one document, accounting for repeated looks and detector switches under a shared false-alert target. We distinguish independent-document sample counts from token budgets and measure detection power alongside error control. We use two finite-sample constructions: a registered family of prefix--detector tests with fixed error allocation, and calibration of the complete-path maximum of a frozen adaptive policy. Under document-level exchangeability, we prove marginal control of any false alert along the allowed inspection path; neither proof requires independent tokens. We quantify the calibration counts needed for rejection and set out a power--cost evaluation on public benchmarks. The experiments will compare matched-error procedures under generator and domain holdouts, paraphrasing, and mixed authorship, with subgroup audits where metadata permit them. We report historical pilot measurements under this joint criterion; the designed multi-corpus study has not been completed. In the pilot, Construction B met the joint cost-and-power criterion in fourteen of eighteen cells, although most of those passes occurred where both policies had near-zero power and the cost limb alone decided the outcome. The proposed study will test whether adaptive inspection saves computation at comparable power and identify the conditions under which those savings fail.}
+\newcommand{\proposalabstract}{We study false-alert control when a screening procedure inspects several prefixes of one document with several detectors, chooses what to run next from observed evidence, and may stop early. Under document-level exchangeability between human calibration documents and a new null document, with arbitrary token dependence inside a document, we give two finite-sample rules. Construction A registers a finite family of prefix--detector actions with pre-fixed weights and applies weighted Bonferroni thresholds to their conformal ranks, so any executed subset is protected by a union bound. Construction B freezes a route at development and calibrates the complete-path maximum, so the containment \(M_{\pi,t}\le M_\pi\) protects early stopping without splitting the error budget. We also report a Simes/Benjamini--Yekutieli refinement as an exploratory third path. This is a methodological note with one held-out prototype test, not a new probability theory and not a multi-corpus validation. On held-out RealDet (50 documents per class, GPT-2, \(m=4000\)), Construction B met the joint \(\ge 20\%\) cost-reduction and power non-inferiority criterion at \(\alpha=0.05\) and \(0.10\) but not at \(0.01\); the focused-A variant raised AI alert counts at \(\alpha=0.05\) and \(0.10\) with no additional human alerts. These are single-corpus, single-model estimates. The historical pilot is a dry run with known data-integrity defects and is not used as validation. The contribution is the specification of what must be frozen at development, what may be selected at screening, and what the resulting guarantee does and does not cover. We state plainly that selection cannot enlarge the alert event and that early stopping can only stay silent where the terminal test would speak: the constructions buy computation and valid stopping, not additional power. We give the calibration counts needed for rejection, an operational exchangeability protocol, failure and abstention handling, and a feasibility analysis. The multi-corpus question---whether either rule is useful across generators, domains, and corpora---remains open.}
 
 \ifSpringerFormat
-  \title[Sequential Testing for AI Text Detection]{\proposaltitle}
+  \title[Pathwise False-Alert Control]{\proposaltitle}
   \subtitle{\proposalsubtitle}
   \author*[1]{\fnm{Charlie Margaret} \sur{Balagtas}}
   \email{corresponding.author@replace-before-submission.edu.ph}
@@ -93,6 +94,21 @@
 
 \section{Introduction and proposed contribution}\label{sec:intro}
 
+\begin{quote}
+\small
+\textbf{Scope and contribution.} This is a theory-first methodological note.
+It does not identify authorship, does not estimate a posterior probability of
+AI use, and reports one held-out single-corpus prototype test rather than a
+multi-corpus validation. Its contribution is
+the specification of what must be frozen at development, what may be selected
+at screening, and what the resulting marginal document-level guarantee covers.
+The probabilistic ingredients are established tools; the contribution is their
+assembly for within-document routing, calibration reuse, early stopping, and
+deployment arithmetic. We state explicitly that selection cannot enlarge the
+alert event and that early stopping can only stay silent where the terminal test
+would speak. The constructions buy computation and valid stopping, not power.
+\end{quote}
+
 Researchers screening text must choose an inspection budget and decide whether another detector call justifies its cost. They can use probability-curvature scores from DetectGPT and Fast-DetectGPT or contrasting-model scores from Binoculars \citep{mitchell2023,bao2024,hans2024}. To preserve a false-alert target while inspecting additional prefixes or switching detectors, they need error accounting for the whole decision path. Published results for a fixed scoring procedure do not establish that guarantee.
 
 We will test whether adaptive stopping and detector selection reduce expected inspection cost at a prespecified probability of any false alert on a human document. We interpret a rejection as a \emph{screening alert against a specified human-reference distribution}. Human authors can produce text outside that reference population, so an alert cannot establish machine authorship or misconduct. We retain an insufficient-evidence status for documents that receive no alert.
@@ -105,7 +121,13 @@ We will develop and evaluate two components:
 \item A power--cost evaluation of adaptive inspection, including the effects of limited calibration data, weak separation, and distribution shift.
 \end{enumerate}
 
-Fig.~\ref{fig:workflow} shows the end-to-end workflow from split construction through offline calibration to online screening. Fig.~\ref{fig:constructions} contrasts the two validity constructions on the same inspection route.
+We organize the evaluation around four questions:
+\begin{enumerate}
+\item[(RQ1)] Does the procedure control the probability of any false alert on a human document under matched calibration?
+\item[(RQ2)] Does adaptive inspection reduce expected cost at comparable power?
+\item[(RQ3)] How do the two constructions compare on paired power and cost?
+\item[(RQ4)] How sensitive are the results to domain, length, generator, and editing?
+\end{enumerate}
 
 \begin{figure}[t]
 \centering
@@ -189,6 +211,40 @@ Fig.~\ref{fig:workflow} shows the end-to-end workflow from split construction th
 \end{figure}
 
 \section{Literature validation and scope of novelty}\label{sec:literature}
+
+Table~\ref{tab:novelty-map} separates established probabilistic ingredients from
+the application-specific assembly. We claim the latter, not a new inequality or
+a new conformal theorem.
+
+\begin{table}[t]
+\caption{Theorem-to-literature map. The probabilistic tools are standard; the
+contribution is the routing/calibration-reuse restriction, the complete-path
+containment for early stopping, and the deployment arithmetic.}
+\label{tab:novelty-map}
+\small
+\begin{tabularx}{\textwidth}{@{}p{0.22\textwidth}Yp{0.24\textwidth}@{}}
+\toprule
+Result & Status and closest prior work & What is not claimed \\
+\midrule
+Conformal rank (Lemma~\ref{lem:rank}) & Conservative upper-tail conformal
+rank; Bates et al.\ \citep{bates2023}. & A new rank inequality. \\
+Construction A (Theorem~\ref{prop:spending}) & Weighted Bonferroni over a fixed
+family; classical union bound, with the family and weights frozen at
+development. & A new multiple-testing procedure. \\
+Construction B (Theorem~\ref{prop:path}) & MaxT-style calibration of a frozen
+path maximum \citep{westfall1993, romano2005}; containment replaces an
+optional-stopping theorem. & A new sequential-testing theorem or an e-process. \\
+Simes/BY refinement & Simes step-up with Benjamini--Yekutieli correction; the
+Simes inequality under PRDS is due to Sarkar \citep{sarkar1998}. & A new
+dependence result; the deployed path is exploratory. \\
+Beta and audit laws & Classical Beta law for conditional conformal error and
+Clopper--Pearson inversion. & New concentration or audit bounds. \\
+Routing and calibration reuse & This paper: restrictions that make a
+data-dependent execution order compatible with a frozen calibration table. &
+A new general principle of adaptive inference. \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \subsection{Detectability and sample complexity}
 
@@ -309,7 +365,7 @@ Watermark calibration \citep{xie2026} & Conformal AI-use decisions with watermar
 
 \subsection{Limits of KS tests on word identifiers}
 
-Researchers use a Kolmogorov--Smirnov (KS) statistic to compare empirical distribution functions of ordered scalar observations. Standard two-sample KS calibration requires independent samples from continuous distributions \citep{scipyks}. Assigning numeric identifiers to words supplies an arbitrary order: a researcher can change the KS statistic by relabeling the same word types. Repeated words create ties, and neighboring tokens are dependent. A standard KS routine on word identifiers therefore lacks the assumptions needed for an authorship test.
+Researchers use a Kolmogorov--Smirnov (KS) statistic to compare empirical distribution functions of ordered scalar observations. Standard two-sample KS calibration requires independent samples from continuous distributions \citep{massey1951}. Assigning numeric identifiers to words supplies an arbitrary order: a researcher can change the KS statistic by relabeling the same word types. Repeated words create ties, and neighboring tokens are dependent. A standard KS routine on word identifiers therefore lacks the assumptions needed for an authorship test.
 
 We may use a KS-type discrepancy on prespecified scalar scores as a feature, with document-level conformal calibration or permutation calibration under suitable exchangeability. The resulting test concerns the score distributions. We include the raw-word example as a methodological check and attribute it to no named paper.
 
@@ -330,13 +386,63 @@ Let \(\tau\) be the number of actions executed, \(N_\tau\) the number of distinc
  \{\text{an alert occurs at any allowed action}\}\leq\alpha.
  \label{eq:target}
 \end{equation}
-We average over calibration data, a new null document, and policy randomness to obtain \emph{marginal document-level} control. A posterior probability of AI authorship would require a separate probabilistic model. The bound supplies neither a guarantee conditional on each calibration set, length, subgroup, or selected route nor family-wise control over a collection of screened documents.
+We average over calibration data, a new null document, and policy randomness to obtain \emph{marginal document-level} control. A posterior probability of AI authorship would require a separate probabilistic model. The bound supplies neither a guarantee conditional on each calibration set, length, subgroup, or selected route nor family-wise control over a collection of screened documents; it is also not a token-level e-process or a time-uniform sequential test. A non-alert is not a certification of human authorship, and an alert is a screening signal rather than proof of misconduct.
 
 \begin{assumption}[Development separation and exchangeability]\label{ass:exchange}
 All score definitions, model checkpoints, preprocessing, action sets, routing policies requiring frozen calibration, and error weights are fixed using development data \(\calD_{\rm dev}\). Weights may be instantiated by a development-frozen rule that depends only on design parameters (calibration count \(m\), nominal level \(\alpha\)), the registered family, and development-fixed priority order---never on calibration scores or the test document. Conditional on that development information, the human calibration documents \(H_1,\ldots,H_m\) and a new null document \(X\) are exchangeable. Any per-document randomization is applied symmetrically, for example using independent seeds with the same distribution.
 \end{assumption}
 
 We impose exchangeability at the \emph{document} level and allow arbitrary token dependence within a document. We must prevent leakage and duplicates across development and calibration splits, and assess shifts between calibration and deployment. For a prespecified domain or length stratum, we require exchangeability within that stratum and replace \(m\) by its calibration count. We will abstain in sparse or unavailable strata unless we can justify a pooled analysis.
+
+\subsection{Operational exchangeability protocol}\label{sec:exchange-protocol}
+
+Assumption~\ref{ass:exchange} does the inferential work, so deployment should
+treat it as a gate, not a footnote. Before screening, we require:
+
+\begin{enumerate}
+\item \textbf{Metadata.} Length band, discipline/domain, collection period,
+language, preprocessing and tokenizer version, and the calibration corpus
+identifier.
+\item \textbf{Diagnostics.} Leave-one-out rank uniformity within each declared
+stratum; calibration/test score overlap; failure and unprocessable rates;
+stratum counts against the resolution floor.
+\item \textbf{Decision rule.} If the rank diagnostic rejects uniformity at a
+prespecified level, or a stratum has fewer than the required calibration
+count, the deployment is declined for that stratum. The fallback is pooled
+screening only if the protocol preregisters a pooled claim; otherwise the
+document is referred to human review.
+\item \textbf{Monitoring.} The same diagnostics are recomputed on a held-out
+audit stream. A shift alarm does not retroactively validate the old
+calibration; it stops screening until recalibration.
+\end{enumerate}
+
+A worked decline example is a deployment whose discipline is absent from the
+calibration corpus: the correct output is a referral, not a pooled \(p\)-value.
+We make no claim that a pooled diagnostic certifies a subgroup guarantee.
+
+\begin{table}[t]
+\caption{Notation summary. The table separates the sampling unit, the
+calibration family, the inspection path, and the data roles.}
+\label{tab:notation}
+\small
+\begin{tabularx}{\textwidth}{@{}p{0.14\textwidth}Y@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+\(X\), \(W_i\), \(L\) & One complete document, its \(i\)-th token, and its length. \\
+\(P_0\), \(\mathcal Q\) & Human-reference null and alternative family. \\
+\(\alpha\) & Policy-level false-alert target, not a posterior probability. \\
+\(m\), \(n_{\rm dev}\) & Calibration and development document counts. \\
+\(\mathcal A\), \(K\) & Registered action family and its size. \\
+\(b_k\), \(S_a\) & Token budget and score for action \(a=(k,j)\). \\
+\(\pi\), \(M_{\pi,t}\), \(M_\pi\) & Frozen route, partial-path maximum, and complete-path maximum. \\
+\(\tau\), \(N_\tau\) & Executed actions and distinct inspected tokens; they differ when actions rescore the same tokens. \\
+\(p_a\), \(p_t^{\rm path}\) & Conformal rank and path rank. \\
+\(\delta_{\rm PAC}\), \(\delta_{\rm TV}\) & PAC failure probability and total-variation distance. \\
+\(K_{\rm aud}\) & Audit count, distinct from the family size \(K\). \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{From evidence requirements to cost-aware decisions}\label{sec:complexity}
 
@@ -371,15 +477,17 @@ where \(\TPR_{Q,j,b}(\alpha)\) includes the specified calibration procedure. We 
 
 We will develop the adaptive policy through the empirical constrained problem
 \begin{equation}
- \min_{\pi\in\Pi}\Expect_{X\sim R}[C_\tau]
+ \min_{\pi\in\Pi}\Expect_{X\sim R_{\rm work}}[C_\tau]
  \quad\text{subject to}\quad
  \FPR_{P_0}(\pi)\leq\alpha,\qquad
  \min_{Q\in\mathcal Q_{\rm dev}}\TPR_Q(\pi)\geq1-\beta.
  \label{eq:objective}
 \end{equation}
-We specify a workload mixture \(R\), restrict the policy class \(\Pi\), and use development alternatives in \(\mathcal Q_{\rm dev}\). We enforce the first constraint through the validity constructions under their stated assumptions. We fit to the power target during development and evaluate it on untouched alternatives. If we cannot meet it, we will report infeasibility or preregister a revised target before evaluation.
+We specify a workload mixture \(R_{\rm work}\), restrict the policy class \(\Pi\), and use development alternatives in \(\mathcal Q_{\rm dev}\). We enforce the first constraint through the validity constructions under their stated assumptions. We fit to the power target during development and evaluate it on untouched alternatives. If we cannot meet it, we will report infeasibility or preregister a revised target before evaluation.
 
-\section{Two valid sequential constructions}\label{sec:methods}
+\section{Valid sequential constructions and a Simes refinement}\label{sec:methods}
+
+Fig.~\ref{fig:workflow} shows the end-to-end workflow from split construction through offline calibration to online screening; Fig.~\ref{fig:constructions} contrasts the two validity constructions on the same inspection route.
 
 \subsection{Construction A: a registered family with an error budget}
 
@@ -395,7 +503,7 @@ Under Assumption~\ref{ass:exchange}, this rank is super-uniform for a new null d
 Choose fixed weights \(w_a\geq0\) with \(\sum_{a\in\calA}w_a\leq1\), and let \(\alpha_a=\alpha w_a\). Use observed scores or ranks to choose a subset of registered actions and their execution order. Issue an alert if an executed action satisfies \(p_a\leq\alpha_a\); no other event authorizes an alert. Keep unused error allocations fixed after observing the test document. Reuse the frozen score or seed when repeating an action. A fresh random replicate requires a separate action and error allocation.
 
 \begin{proposition}[False-alert control under action selection]\label{prop:spending}
-Under Assumption~\ref{ass:exchange}, Construction A satisfies \eqref{eq:target}, regardless of dependence between action scores and regardless of adaptive stopping or action selection within the registered family.
+Under Assumption~\ref{ass:exchange}, for every \(\alpha\in[0,1]\), Construction A satisfies \eqref{eq:target}, regardless of dependence between action scores and regardless of adaptive stopping or action selection within the registered family.
 \end{proposition}
 \begin{proof}
 For each fixed action, exchangeability gives \(\Prob_0(p_a\leq\alpha_a)\leq\alpha_a\). The event that the policy ever alerts is a subset of \(\bigcup_{a\in\calA}\{p_a\leq\alpha_a\}\). The union bound therefore gives a probability at most \(\sum_a\alpha_a\leq\alpha\). No conditional super-uniformity along the selected path is required.
@@ -410,6 +518,21 @@ The rank in \eqref{eq:rank} is at least \(1/(m+1)\); ties or constant scores can
  \label{eq:resolution}
 \end{equation}
 For the prototype registered family of four detectors and four token budgets (sixteen equal allocations), we need at least \(1{,}599\) calibration documents to permit rejection at \(\alpha=0.01\), or \(15{,}999\) at \(\alpha=0.001\). Our default allocation concentrates the budget on the largest equal-weight active subset of size \(\lfloor\alpha(m+1)\rfloor\) so that each active action meets \eqref{eq:resolution} at the current \(m\); remaining registered actions receive weight zero and cannot alert. Useful power may require more. Counting dependent prefixes as separate calibration documents would violate the sampling-unit specification and overstate rank resolution.
+
+\paragraph*{Focused A variant (prototype).}
+The equal-weight default maximizes the number of active actions, which can
+make every per-action threshold a rank-1 test at low \(\alpha\). The prototype
+therefore also supports a development-frozen sparse allocation: \(w=0.6\) on
+\texttt{ll@1024} and \(w=0.4\) on \texttt{logrank@1024}. When feasible, this
+raises the per-action rank cutoffs from
+\(\lfloor\alpha(m+1)/k\rfloor\) to
+\(\lfloor\alpha(m+1)w_a\rfloor\) without changing the union-bound proof. On a
+small matched RealDet benchmark (\(n=10\) documents per class, GPT-2
+calibration, \(m=4000\)), focused A raised AI alert counts from \(2/10\) to
+\(4/10\) at \(\alpha=0.05\) and from \(2/10\) to \(8/10\) at \(\alpha=0.10\),
+with zero human alerts in both cells; it did not save tokens. This is a
+ten-document pilot, not a validation study. The equal-weight default remains
+the manuscript's baseline until a paired multi-corpus comparison is run.
 
 \subsection{Construction B: calibrate the complete policy path}
 
@@ -433,10 +556,50 @@ Alert at the first action with \(p^{\rm path}_t\leq\alpha\). Keep the \emph{comp
 Under Assumption~\ref{ass:exchange}, let \eqref{eq:pathmax} be a measurable complete-path score from a finite-horizon policy fixed using development data, with the same per-document randomization scheme for calibration and testing. If deployment follows a prefix of that prescribed path until termination, Construction B satisfies \eqref{eq:target} for arbitrary early termination. Routing and score transformations must not use the held-out calibration sample; the alert decision may use \eqref{eq:pathrank}.
 \end{proposition}
 \begin{proof}
-The complete-path scores of the calibration documents and null test document are exchangeable. Therefore the terminal rank \(p^{\rm path}_{T_\pi(X)}(X)\) is super-uniform. For every executed action, \(M_{\pi,t}(X)\leq M_\pi(X)\), implying \(p^{\rm path}_t(X)\geq p^{\rm path}_{T_\pi(X)}(X)\). Any early crossing thus implies a terminal rank no larger than \(\alpha\). Its probability is at most \(\alpha\).
+Conditional on \(\calD_{\rm dev}\), the \(m+1\) complete-path scores \(M_\pi(H_1),\ldots,M_\pi(H_m),M_\pi(X)\) are exchangeable by Assumption~\ref{ass:exchange}. Lemma~\ref{lem:rank} applied to the terminal statistic therefore gives \(\Prob(p^{\rm path}_{T_\pi(X)}(X)\leq\alpha)\leq\alpha\). For every executed action, \(M_{\pi,t}(X)\leq M_\pi(X)\), implying \(p^{\rm path}_t(X)\geq p^{\rm path}_{T_\pi(X)}(X)\). The horizon is finite and \(M_\pi\) is a fixed measurable function of the document under the frozen policy; futility thresholds are development-frozen and do not use the calibration sample. Any early crossing thus implies a terminal rank no larger than \(\alpha\). Its probability is at most \(\alpha\).
 \end{proof}
 
 For Construction B, we need \(m\geq\lceil1/\alpha\rceil-1\) for rank feasibility and must compute complete calibration paths offline. Exploring broader or more variable paths can raise the calibrated maximum and reduce power. A changed policy requires calibration scores for that policy. We may reuse calibration documents if we choose the replacement policy without inspecting them and recompute its complete paths; calibration-informed tuning requires new independent calibration or a separate reuse guarantee. Routing on calibration-based \(p\)-values falls outside Proposition~\ref{prop:path}. Appendix~\ref{app:complete-path} states the path-consistency requirement in full.
+
+\subsection{Failure, abstention, and the validity gate}\label{sec:failure}
+
+Failure handling is part of the statistical system, not an implementation
+detail. We distinguish three outcomes. (i) A document below the 32-word
+validity gate is \emph{unprocessable}: it is never scored, so it can neither
+alert nor acquit and is referred to human review. (ii) A detector failure on a
+scored document is sentineled at \(S_a=-\infty\), so that action adds no alert
+evidence; in Construction B an all-failure path has \(p_t^{\rm path}=1\). (iii)
+A scored document with no crossing is \emph{insufficient evidence}, not a
+certification of human authorship.
+
+The guarantee is conditional on the scoring and gating rules being frozen, and
+it applies to the population that reaches scoring. If a large fraction of
+deployment documents fail the gate or the detectors, the marginal alert rate on
+scored documents can remain valid while the screening system as a whole becomes
+uninterpretable. We therefore require failure, unprocessable, and abstention
+rates to be reported beside every alert rate, and we treat a material change in
+those rates as a distribution-shift alarm. Adversarial formatting, tokenizer
+failure, unsupported scripts, and malformed markup are evaluation cells, not
+post hoc caveats.
+
+\paragraph*{Simes refinement (prototype extension).}
+The prototype also implements a Simes/Benjamini--Yekutieli refinement of the registered family. Order the conformal \(p\)-values \(p_{(1)}\leq\cdots\leq p_{(K)}\) and reject at the first rank \(k\) with
+\[
+ p_{(k)}\leq \frac{\alpha k}{K H_K},
+ \qquad H_K=\sum_{j=1}^{K}\frac{1}{j}.
+\]
+Under the single-document global null, every rejection is a false rejection, so the false-discovery rate equals the probability of any alert. The Benjamini--Yekutieli bound at level \(\alpha/H_K\) therefore controls the any-alert probability at \(\alpha\). The procedure is exhaustive (no early exit). In the perfectly dependent case, the region collapses to the single threshold \(\alpha/H_K\), so \(m\geq\lceil H_K/\alpha\rceil-1\) permits rejection there; for general dependence the smallest threshold is \(\alpha/(K H_K)\), and a conservative sufficient count is \(m\geq\lceil K H_K/\alpha\rceil-1\). The Simes inequality under positive dependence is due to Sarkar \citep{sarkar1998}; the Benjamini--Hochberg paper proves FDR control, not the Simes inequality itself. Simes is not a uniform power refinement of Construction A: at rank \(k=1\) its corrected threshold is \(H_K\) times smaller than A's equal-weight threshold, so a single strong action can alert under A where Simes cannot. Its advantage is a multi-signal regime, not a general low-\(\alpha\) gain. We report it as a third, exploratory path; the primary comparison remains Construction A versus Construction B, and we do not use Simes to relax the registered-family assumptions of Construction A.
+
+\paragraph*{Full-family terminal variant (prototype).}
+The prototype also exposes a diagnostic \texttt{B\_full} path whose terminal
+statistic is the maximum over every registered action, not only the six-step
+route. The containment argument remains valid because the route maximum is
+pointwise below the full-family maximum. The reference maximum also rises, so
+the net power effect is empirical. On the same ten-document RealDet pilot,
+\texttt{B\_full} alerted on \(3/10\), \(5/10\), and \(5/10\) AI documents at
+\(\alpha=0.01,0.05,0.10\), versus \(5/10\), \(6/10\), and \(9/10\) for the
+route maximum, with zero human alerts. The variant is therefore a diagnostic,
+not the default.
 
 \subsection{Conditions for an e-process}
 
@@ -473,9 +636,11 @@ We propose nominal levels \(\alpha\in\{0.05,0.01,0.001\}\) and development targe
 
 We will draw eligible English subsets from RAID and DetectRL for robust and real-world detector evaluation \citep{dugan2024,wu2024}, and from the MCP-associated RealDet benchmark for calibration-oriented evaluation \citep{zhu2025}. We will document subset selection. Experiments in other languages will require their own assessment of calibration coverage.
 
+We also checked the availability and license of seven candidate corpora. Beemo (MIT, 2,187 examples) adds expert-edited and LLM-edited machine text \citep{beemo2024}; MAGE (Apache-2.0, 100K--1M) adds multi-domain and multi-generator scale \citep{mage2024}; HC3 (CC-BY-SA-4.0) supplies a historical human/ChatGPT baseline \citep{guo2023hc3}; TextSight 2026 (CC-BY-SA-4.0, 700 passages) is a frontier-model false-positive stress set, too small for power; AuTexTification 2023 (CC-BY-NC-SA-4.0, about 163K) adds English/Spanish domain coverage but is noncommercial \citep{autextification2023}; and M4GT-Bench offers multilingual and mixed human--machine evaluation but has no declared repository license \citep{m4gt2024}. The AI Text Detection Pile (MIT, 1M--10M) is lower priority because its provenance is noisy and its generators are GPT-2/GPT-3 era. Beemo, HC3, MAGE, and TextSight 2026 are available in the prototype benchmark UI; the remaining candidates stay registry-only until their licenses and loaders are audited. We will not use a candidate corpus for a validity claim until its license, deduplication, and human/AI split are audited.
+
 We will audit licenses and provenance before acquisition, check for duplication within and across benchmarks, and group related texts in one split. These groups will include near duplicates, paraphrases of the same original, and continuations of a shared prompt. We will keep human calibration populations distinct unless we can justify pooling, and report matched within-corpus experiments apart from cross-corpus stress tests. We will use available metadata for author-level splitting and subgroup audits; we will not infer missing attributes from prose.
 
-We will reserve disjoint development, human calibration, and evaluation partitions, fixing generator-family and domain holdouts before policy fitting. At experimental freeze, we will record model checkpoints and release identifiers along with prompts, seeds, and decoding settings. We have not completed the designed multi-corpus detector runs; a historical GPT-2 pilot evaluation is reported below, and we must confirm access to the selected models and datasets before the full preregistration.
+We will reserve disjoint development, human calibration, and evaluation partitions, fixing generator-family and domain holdouts before policy fitting. At experimental freeze, we will record model checkpoints and release identifiers along with prompts, seeds, and decoding settings. We have completed one single-corpus held-out RealDet test (Section~\ref{sec:prototype-test}); the designed multi-corpus study and the candidate corpora above remain future work.
 
 \subsection{Comparators and ablations}
 
@@ -513,81 +678,185 @@ We would need at least \(2{,}995\) independent observations with zero false aler
 
 We will repeat calibration draws under matched populations with development choices frozen, accounting for dependence among runs that share documents. A fitted pipeline can have an FPR above \(\alpha\) without contradicting a marginal theorem, so we will report uncertainty and variation across calibration samples. We will estimate power and cost differences through paired document comparisons or cluster-level resampling as appropriate, keeping the preregistered primary comparison distinct from exploratory subgroup and ablation analyses.
 
-\subsection{Simulation checks before expensive experiments}
+\subsection{Calibration and audit feasibility}\label{sec:feasibility}
 
-We will check the implementation using synthetic document-level trajectories with known null and alternative laws. We will simulate correlated Gaussian and heavy-tailed scores, ties, unequal document lengths, and mean shifts confined to late actions. Under independent uniform fixed-look \(p\)-values, we can check repeated-testing inflation against \(1-(1-\alpha)^K\). Correlated trajectories require a separate assessment. We will test rank orientation and tie handling, zero-weight actions, end-of-document and detector-failure rules, and calibration-resolution boundaries. These checks concern the simulated laws; we must assess exchangeability of real text through the data design.
-
-\section{Historical pilot results}\label{sec:results}
-
-\subsection{Scope and provenance}
-
-This section reports empirical Results from the historical study reports of 22 September 2026 (\texttt{study\_report.md}, \texttt{study\_report\_realdet.md} and their JSON counterparts). Those reports are explicitly labeled historical artifacts that predate two implementation fixes (metadata corrections and Construction A's active-set early-decision denominator). We present them as \emph{pilot measurements}, not as completion of the six-month evaluation plan and not as coverage of RQ4. Early-decision/SOP rates are omitted: the committed reports do not supply valid values for them, and any Construction~A early-decision figure implied by the historical file must be regenerated before use. Subgroup or domain breakdowns, paraphrase cells, length-bin analyses, and latency distributions are likewise omitted because the reports either lack those fields or mark them invalid pending regeneration.
-
-The primary endpoint is unchanged from Section~\ref{sec:experiments}: Construction B versus the fixed policy \texttt{ll@1024} at the same nominal level \(\alpha\). A cell passes if B reduces mean online cost by at least \(20\%\) \emph{and} the one-sided \(95\%\) confidence lower bound for the paired power difference \(p_B-p_{\mathrm{fixed}}\) exceeds \(-0.02\). Construction A versus B is secondary and descriptive.
-
-\subsection{Pilot configuration}
-
-The pilot scored documents with a single GPT-2 scorer under calibration size \(m=1600\) human documents and development size \(100\). Each cell used \(n=150\) human and \(n=150\) AI documents. The registered family comprised four detectors (likelihood, rank, log-rank, and a stylometric score) at four token budgets \(\{128,256,512,1024\}\), i.e.\ sixteen actions, with Construction A, Construction B, and the fixed \texttt{ll@1024} comparator. Corpora were RAID, DetectRL, and RealDet; variants were \emph{clean} and synthetic \emph{mixed} (fifty--fifty word splices, not naturalistic mixed authorship). Nominal levels were \(\alpha\in\{0.001,0.01,0.05\}\). There were no valid paraphrase or attack cells in these runs.
-
-\subsection{Primary criterion: Construction B versus fixed}
-
-Table~\ref{tab:results-primary} reports the joint criterion for all eighteen cells. Construction B passed in \(14/18\) cells. All four failures were \emph{clean} variants at low \(\alpha\): RAID clean at \(\alpha\in\{0.001,0.01\}\) and RealDet clean at \(\alpha\in\{0.001,0.01\}\). Failures on the cost limb alone occurred for RAID clean at \(\alpha=0.001\) (gain \(0.99\%\)) and, with a simultaneous power-limb failure, RAID clean at \(\alpha=0.01\) (gain \(18.19\%\), lower bound \(-0.0257\)). RealDet clean failed both limbs at \(\alpha=0.001\) and \(\alpha=0.01\). Every DetectRL cell and every mixed cell passed at every level. Twelve of the fourteen passes are cost-limb-only outcomes in which both B and fixed power were at most \(2.7\%\) (or zero); only RAID clean at \(\alpha=0.05\) and RealDet clean at \(\alpha=0.05\) combine a pass with non-trivial power. RealDet clean at \(\alpha=0.05\) passed with cost gain \(20.90\%\) and lower bound \(-0.0196\) (the unrounded JSON value; the Markdown rounding to \(-0.020\) would misclassify this cell against the strict inequality \(>-0.02\) and must not be quoted as the bound).
+The counts in Table~\ref{tab:counts} are document counts, not detector
+evaluations. Construction A requires \(S_a(H_i)\) for every registered action
+and every calibration document, plus development-reference scores for each
+transformed action; that product, not \(m\) alone, is the binding cost for
+DetectGPT- or Binoculars-class scores. A subgroup claim multiplies the
+requirement by the number of declared strata that must each meet the resolution
+floor. The audit corpus is separate again: a zero-event audit at \(\alpha=0.01\)
+needs 299 independent human documents, and at \(\alpha=0.001\) needs 2,995.
 
 \begin{table}[t]
-\caption{Primary criterion: Construction B versus fixed \texttt{ll@1024}. Cost gain is \(1-r\) with \(r\) the AI-side mean-token ratio; power difference and one-sided \(95\%\) lower bound are paired on the \(150\) AI documents. Joint pass requires gain \(\ge 20\%\) and lower bound \(>-0.02\). Values are historical pilot measurements of 22 September 2026}
-\label{tab:results-primary}
+\caption{Rank-grid and audit counts at \(K=20\) registered actions. A is the
+equal-weight feasibility count; B is one path rank; Simes uses the corrected
+level \(\alpha/H_K\); the audit count is the zero-event Clopper--Pearson size.
+Detector evaluations are \(K\) times the calibration count.}
+\label{tab:counts}
 \small
-\begin{tabularx}{\textwidth}{@{}llrrrc@{}}
+\begin{tabularx}{\textwidth}{@{}lrrrr@{}}
 \toprule
-Corpus / variant & \(\alpha\) & Cost ratio \(r\) & Cost gain & Power diff.\ (LB) & Joint \\
+\(\alpha\) & A \(m\) & B \(m\) & Simes \(m\) & Audit \(N_0\) \\
 \midrule
-RAID / clean   & 0.001 & 0.9901 &  0.99\% & $-0.0067$ ($-0.0176$) & Fail \\
-RAID / clean   & 0.01  & 0.8181 & 18.19\% & $-0.0067$ ($-0.0257$) & Fail \\
-RAID / clean   & 0.05  & 0.6404 & 35.96\% & $+0.0000$ ($-0.0156$) & Pass \\
-RAID / mixed   & 0.001 & 0.6761 & 32.39\% & $+0.0000$ ($+0.0000$) & Pass \\
-RAID / mixed   & 0.01  & 0.6761 & 32.39\% & $+0.0000$ ($+0.0000$) & Pass \\
-RAID / mixed   & 0.05  & 0.6761 & 32.39\% & $-0.0067$ ($-0.0176$) & Pass \\
-DetectRL / clean & 0.001 & 0.6116 & 38.84\% & $+0.0000$ ($+0.0000$) & Pass \\
-DetectRL / clean & 0.01  & 0.6116 & 38.84\% & $+0.0000$ ($+0.0000$) & Pass \\
-DetectRL / clean & 0.05  & 0.5964 & 40.36\% & $+0.0067$ ($-0.0179$) & Pass \\
-DetectRL / mixed & 0.001 & 0.5501 & 44.99\% & $+0.0000$ ($+0.0000$) & Pass \\
-DetectRL / mixed & 0.01  & 0.5501 & 44.99\% & $+0.0000$ ($+0.0000$) & Pass \\
-DetectRL / mixed & 0.05  & 0.5435 & 45.65\% & $+0.0133$ ($-0.0021$) & Pass \\
-RealDet / clean & 0.001 & 0.9747 &  2.53\% & $-0.0400$ ($-0.0664$) & Fail \\
-RealDet / clean & 0.01  & 0.9269 &  7.31\% & $-0.0267$ ($-0.0534$) & Fail \\
-RealDet / clean & 0.05  & 0.7910 & 20.90\% & $+0.0200$ ($-0.0196$) & Pass \\
-RealDet / mixed & 0.001 & 0.7054 & 29.46\% & $+0.0000$ ($+0.0000$) & Pass \\
-RealDet / mixed & 0.01  & 0.7054 & 29.46\% & $+0.0000$ ($+0.0000$) & Pass \\
-RealDet / mixed & 0.05  & 0.6895 & 31.05\% & $+0.0200$ ($+0.0011$) & Pass \\
+0.05  & 399   & 19  & 71   & 59 \\
+0.01  & 1,999 & 99  & 359  & 299 \\
+0.001 & 19,999& 999 & 3,597& 2,995 \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-The pattern is consistent with the cost mechanism in Fig.~\ref{fig:constructions}: savings accumulate when human documents stop early under futility, whereas clean short documents that continue to the full budget leave little room for a twenty-percent reduction. On RAID clean, the historical human-side \emph{futility} rate for B was \(73\%\) at every level (this is a futility-stop rate, not an early-decision/SOP rate, which the reports forbid using without regeneration), yet the AI-side cost ratio used by the criterion remained near one at \(\alpha=0.001\) (\(r=0.9901\)), so the cost limb failed even though the power lower bound alone would have passed. On DetectRL, documents are longer (fixed mean inspected tokens about \(571\)--\(576\)); B reduced mean inspected tokens substantially (for example \(335\) versus \(576\) on clean at \(\alpha\le 0.01\)) and passed every cell.
+We will report three feasibility columns for each deployment scenario: the
+number of documents, the number of detector evaluations, and the number of
+independent audit documents. A configuration that is statistically feasible but
+exceeds the available detector budget is marked infeasible rather than
+silently pruned after seeing test data.
 
-\subsection{RQ1: observed human false-alert rates}
+\subsection{Simulation checks before expensive experiments}
 
-Across all \(54\) construction--cell--level rows, the observed human false-alert rate never exceeded nominal \(\alpha\). At \(\alpha=0.001\) every human count was \(0/150\). At \(\alpha=0.01\) the maximum was \(1/150\) (\(0.67\%\), fixed RealDet clean). At \(\alpha=0.05\) the maximum was \(7/150\) (\(4.67\%\), Construction B on RealDet clean and RealDet mixed); fixed RealDet clean recorded \(5/150\) (\(3.33\%\)) and DetectRL clean fixed \(3/150\) (\(2.00\%\)). These are descriptive point estimates only. With \(n_0=150\) and zero events, the one-sided Clopper--Pearson upper bound is \(1-0.05^{1/150}\approx 0.0198\), far above \(0.001\); the manuscript's own planning arithmetic requires at least \(2{,}995\) zero-event human documents to place that bound below \(0.001\). The pilot therefore cannot certify RQ1 at the low-\(\alpha\) targets, consistent with the preregistered plan to treat the low-error arm as conditional on audit size. We do not quote any ``Human FPR by subgroup'' line from the Markdown reports: those lines carry legacy labels marked invalid (RAID \texttt{abstracts} / RealDet \texttt{all} placeholders) and are not domain or generator analyses.
+We will check the implementation using synthetic document-level trajectories with known null and alternative laws. We will simulate correlated Gaussian and heavy-tailed scores, ties, unequal document lengths, and mean shifts confined to late actions. Under independent uniform fixed-look \(p\)-values, we can check repeated-testing inflation against \(1-(1-\alpha)^K\). Correlated trajectories require a separate assessment. We will test rank orientation and tie handling, zero-weight actions, end-of-document and detector-failure rules, and calibration-resolution boundaries. These checks concern the simulated laws; we must assess exchangeability of real text through the data design.
 
-\subsection{RQ2: power and cost against the development target}
+\section{Prototype test on held-out RealDet}\label{sec:prototype-test}
 
-The development target was \(1-\beta=0.80\). Construction B reached this target in exactly one of eighteen cells: RAID clean at \(\alpha=0.05\), with power \(139/150=92.67\%\), equal to the fixed comparator's \(139/150\). Every other B cell is at most \(75.33\%\) (RAID clean, \(\alpha=0.01\), \(113/150\)); nine cells have B power \(0/150\). Most DetectRL and mixed cells had B and fixed power at or below a few percent (twelve of the fourteen joint passes fall in this near-zero-power band), so those passes are driven almost entirely by the cost limb and are not evidence that the power target was met or that power was ``comparable'' outside the single high-power cell. On RealDet clean, B power was \(8/150\), \(22/150\), and \(60/150\) at \(\alpha=0.001\), \(0.01\), and \(0.05\), versus fixed \(14/150\), \(26/150\), and \(57/150\); B gave up power at the two lower levels while also failing the cost limb.
+We ran one held-out test with the Burnwatch prototype. Calibration used the
+RealDet human pool with \(m=4000\) calibration documents and \(n_{\rm dev}=50\)
+development documents under a GPT-2 scorer. The human evaluation documents were
+taken after the calibration prefix, and the AI evaluation documents were
+disjoint. We evaluated six constructions at \(\alpha\in\{0.01,0.05,0.10\}\):
+default A, focused A (\texttt{A\_sparse}: \(0.6\) on \texttt{ll@1024}, \(0.4\)
+on \texttt{logrank@1024}), Simes, default B, full-family B
+(\texttt{B\_full}), and the fixed \texttt{ll@1024} comparator. Cost is the
+actual tokenizer-token count; intervals are 95\% Wilson intervals. This is a
+single-corpus, single-model test with \(n=50\) per class, not a multi-corpus
+validation.
 
-Construction A's zeros at \(\alpha=0.001\) must be read as \emph{infeasible under the resolution floor}, not as measured zero power: equal-weight allocation over sixteen active actions requires \(m\ge 15{,}999\) at \(\alpha=0.001\), whereas the pilot used \(m=1600\). At \(\alpha=0.05\) on RAID clean, A reached \(84/150=56.0\%\) power while B reached \(92.67\%\), illustrating the secondary A-versus-B gap when A spends error across the full registered family.
+\begin{table}[t]
+\caption{Held-out RealDet prototype test. Rows report alerts/\(n\), rate, and
+95\% Wilson interval in percent; cost is mean tokenizer tokens inspected and
+savings are relative to the 1,024-token budget. Calibration \(m=4000\),
+\(n_{\rm dev}=50\), GPT-2, matched corpus.}
+\label{tab:prototype-test}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Construction & \(\alpha\) & Human alerts (rate; 95\% CI) & AI alerts (rate; 95\% CI) & Tokens & Save \\
+\midrule
+A & 0.010 & 0/50 (0.0; 0.0--7.1) & 6/50 (12.0; 5.6--23.8) & 299 & 1 \\
+A & 0.050 & 0/50 (0.0; 0.0--7.1) & 11/50 (22.0; 12.8--35.2) & 288 & 4 \\
+A & 0.100 & 1/50 (2.0; 0.4--10.5) & 15/50 (30.0; 19.1--43.8) & 284 & 5 \\
+A+ & 0.010 & 0/50 (0.0; 0.0--7.1) & 9/50 (18.0; 9.8--30.8) & 303 & 0 \\
+A+ & 0.050 & 0/50 (0.0; 0.0--7.1) & 22/50 (44.0; 31.2--57.7) & 303 & 0 \\
+A+ & 0.100 & 0/50 (0.0; 0.0--7.1) & 33/50 (66.0; 52.1--77.6) & 303 & 0 \\
+Simes & 0.010 & 0/50 (0.0; 0.0--7.1) & 6/50 (12.0; 5.6--23.8) & 303 & 0 \\
+Simes & 0.050 & 0/50 (0.0; 0.0--7.1) & 11/50 (22.0; 12.8--35.2) & 303 & 0 \\
+Simes & 0.100 & 0/50 (0.0; 0.0--7.1) & 16/50 (32.0; 20.8--45.8) & 303 & 0 \\
+B & 0.010 & 0/50 (0.0; 0.0--7.1) & 24/50 (48.0; 34.8--61.5) & 247 & 15 \\
+B & 0.050 & 2/50 (4.0; 1.1--13.5) & 34/50 (68.0; 54.2--79.2) & 239 & 17 \\
+B & 0.100 & 3/50 (6.0; 2.1--16.2) & 42/50 (84.0; 71.5--91.7) & 203 & 26 \\
+B+ & 0.010 & 0/50 (0.0; 0.0--7.1) & 7/50 (14.0; 7.0--26.2) & 247 & 15 \\
+B+ & 0.050 & 0/50 (0.0; 0.0--7.1) & 27/50 (54.0; 40.4--67.0) & 247 & 15 \\
+B+ & 0.100 & 1/50 (2.0; 0.4--10.5) & 31/50 (62.0; 48.1--74.1) & 247 & 15 \\
+fixed & 0.010 & 0/50 (0.0; 0.0--7.1) & 15/50 (30.0; 19.1--43.8) & 303 & 0 \\
+fixed & 0.050 & 0/50 (0.0; 0.0--7.1) & 27/50 (54.0; 40.4--67.0) & 303 & 0 \\
+fixed & 0.100 & 1/50 (2.0; 0.4--10.5) & 38/50 (76.0; 62.6--85.7) & 303 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\subsection{RQ3: Construction A versus Construction B (secondary)}
+\paragraph{Human false-alert counts.}
+Default A, focused A, and Simes recorded \(0/50\) human alerts at every level.
+Default B recorded \(0/50\), \(2/50\) (4.0\%, 95\% CI 1.1--13.5), and
+\(3/50\) (6.0\%, 2.1--16.2) at \(\alpha=0.01,0.05,0.10\). The fixed comparator
+recorded \(0/50,0/50,1/50\) and full-family B \(0/50,0/50,1/50\). The B point
+estimates exceed nominal \(\alpha\) at the two looser levels, although the
+intervals include \(\alpha\); with \(n=50\) this is a warning, not a rejection
+of the marginal guarantee. It is the main reason the result is labelled a
+prototype test rather than validation.
 
-Paired A-versus-B comparisons are secondary and carry no pass/fail rule. Where both constructions had non-trivial power, B was typically more powerful and cheaper than A on the same documents. On RAID clean at \(\alpha=0.01\), the power difference \(A-B\) was \(-0.6867\) (one-sided \(95\%\) lower bound \(-0.7492\)) with cost ratio \(B/A=0.8087\): A alerts far less often while still inspecting more of the registered family on average (mean actions about \(15.5\) versus \(2.3\) for B). On RAID clean at \(\alpha=0.05\), \(A-B=-0.3667\) (lower bound \(-0.4316\)), \(B/A=0.7014\). RealDet clean at \(\alpha=0.001\) gave \(A-B=-0.0533\) (lower bound \(-0.0836\)), \(B/A=0.8207\). Several mixed and DetectRL cells had zero power difference because both constructions alerted on none or all of the \(150\) AI documents; those cells are uninformative for RQ3 and are not evidence of equivalence.
+\paragraph{AI alert counts.}
+Default B was the strongest construction on this corpus: \(24/50\), \(34/50\),
+and \(42/50\) at the three levels. Focused A raised the default-A counts from
+\(6/50\) to \(9/50\) at \(\alpha=0.01\), from \(11/50\) to \(22/50\) at
+\(\alpha=0.05\), and from \(15/50\) to \(33/50\) at \(\alpha=0.10\), at a
+1--6\% token-cost increase and no additional human alerts. Simes tracked
+default A closely (\(6/50,11/50,16/50\)). Full-family B was weaker than route B
+(\(7/50,27/50,31/50\)), consistent with the higher full-family calibration
+maximum.
 
-\subsection{RQ4: sensitivity analyses not covered by this pilot}
+\paragraph{Paired B-versus-fixed criterion.}
+The primary criterion is B versus fixed \texttt{ll@1024}: cost ratio at most
+\(0.80\) and a one-sided \(95\%\) lower bound for the paired power difference
+above \(-0.02\). At \(\alpha=0.01\), B cost \(81.6\%\) of fixed (18.4\%
+saving, short of the 20\% limb), with power difference \(+0.18\) (lower bound
+\(+0.034\)). At \(\alpha=0.05\), B cost \(79.0\%\) of fixed (21.0\% saving) with
+power difference \(+0.14\) (lower bound \(+0.007\)). At \(\alpha=0.10\), B cost
+\(66.9\%\) of fixed (33.1\% saving) with power difference \(+0.08\) (lower bound
+\(-0.012\), above the \(-0.02\) non-inferiority floor). B therefore met the
+joint criterion at \(\alpha=0.05\) and \(0.10\), and failed the cost limb at
+\(\alpha=0.01\), on this corpus.
 
-RQ4 (domain, length, generator, and editing sensitivity) is \emph{not} addressed by these reports. Historical subgroup labels were placeholders (RAID \texttt{abstracts}, RealDet \texttt{all}) and are explicitly marked ``legacy label invalid''; RealDet carries no generator or domain metadata; mixed authorship is limited to synthetic fifty--fifty splices; there are no valid paraphrase cells; there is no length-bin breakdown; and the scorer is a single GPT-2 model. Claims about robustness under shift, editing, or subgroup fairness must await the designed study.
+\paragraph{Paired focused-A-versus-A criterion.}
+Focused A improved power by \(+0.06\) (lower bound \(-0.013\)), \(+0.22\)
+(lower bound \(+0.112\)), and \(+0.36\) (lower bound \(+0.238\)) at the three
+levels, at cost ratios \(1.01\), \(1.05\), and \(1.06\). The improvement is
+statistically clear at \(\alpha=0.05\) and \(0.10\), but it is bought with
+inspection cost; A is not a cost-saving variant.
 
-\subsection{What this pilot does and does not establish}
+\paragraph{What this test establishes.}
+It establishes that the prototype can execute all six constructions on a
+matched held-out real-text corpus with token-based cost and interval estimates.
+It shows a concrete regime in which B meets the preregistered joint efficiency
+criterion and a concrete low-\(\alpha\) regime in which the cost limb fails. It
+also shows that focused A can recover much of the power lost by the
+equal-weight active set. It does not establish multi-corpus robustness,
+generator-shift performance, or a validated human FPR; the \(n=50\) intervals
+are wide and the B human counts exceed nominal at two levels.
 
-The pilot supports three limited statements. First, the implementation can execute the preregistered joint criterion end to end and produce a pass/fail map (\(14/18\) passes with failures localized to clean low-\(\alpha\) cells; twelve of those passes are cost-limb-only at near-zero power). Second, under document-level exchangeability on these calibration draws, observed human false-alert rates stayed at or below nominal in every cell, which is consistent with---but does not prove at \(n=150\)---the marginal guarantee. Third, cost savings for B are real on longer corpora and vanish when documents are short or when the alternative is too weak to stop early with power, which is exactly the regime in which the twenty-percent cost limb fails.
+\subsection{Cross-domain spot checks on candidate corpora}\label{sec:cross-domain}
 
-The pilot does \emph{not} complete the manuscript's planned evaluation. It lacks the fixed-short, fixed-max, MCP, multiplicity-corrected escalation, learned-routing, and repeated-\(\alpha\) negative-control arms; it lacks independent audit sizes sufficient for \(\alpha=0.001\); it lacks valid RQ4 breakdowns (domain, generator, paraphrase, length bins); it predates the active-set early-decision fix and the metadata corrections; it uses a single generator (GPT-2) and synthetic splices for mixed authorship; and \(n=150\) leaves wide binomial uncertainty on every rate. We claim neither completion of the designed multi-corpus study nor achievement of \(1-\beta=0.80\) outside the single RAID-clean \(\alpha=0.05\) cell, and we do not report early-decision/SOP rates until the reports are regenerated under the current code.
+We also ran small cross-domain probes on four candidate corpora, using the
+RealDet calibration unchanged and \(\alpha=0.05\). These are not validity
+checks: the human reference population differs from the evaluation corpus.
+They are stress tests for the benchmark plumbing and for domain sensitivity.
+
+\begin{table}[t]
+\caption{Cross-domain spot checks at \(\alpha=0.05\) with RealDet calibration.
+Rates are alerts per class; these are not matched-calibration validity checks.}
+\label{tab:cross-domain}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Corpus & \(n\)/class & A human/AI & A+ human/AI & B human/AI \\
+\midrule
+Beemo & 25 & 2/3 & 4/5 & 2/7 \\
+TextSight 2026 & 20 & 0/7 & 1/11 & 1/10 \\
+MAGE & 20 & 0/2 & 0/2 & 3/2 \\
+HC3 & 20 & 0/18 & 0/20 & 0/19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+HC3 and TextSight 2026 \citep{textsight2026} show the strongest separation under this mismatched
+calibration; MAGE is weak. The high human counts on Beemo and MAGE are
+consistent with distribution shift, not with a valid false-alert rate. A
+matched test requires calibrating on each corpus, which we have not completed.
+
+\section{Historical pilot provenance}\label{sec:results}
+
+The proper held-out test is Section~\ref{sec:prototype-test}. The historical
+reports of 22 September 2026 are retained only as a provenance record in the
+repository. A post hoc audit found seven defects: RAID and DetectRL evaluation
+texts were read as JSON wrappers; the human evaluation stream overlapped the
+development/calibration pool; the cost ratio used AI documents only and had no
+confidence bound; the fixed comparator was a proxy for the selected policy; the
+pilot used the historical sixteen-action equal-weight allocation, not the
+current active set; per-document token counts were not archived; and a NaN
+score was not sentinelled. The historical \(14/18\) count is therefore a
+dry-run artifact, not validation. We do not reproduce its tables here; the
+committed \texttt{study\_report.md} and \texttt{study\_report\_realdet.md} are
+labeled historical and are not used for any claim in this paper.
 
 \section{Risks, responsible interpretation, and limitations}\label{sec:risks}
 
@@ -602,6 +871,9 @@ An adversary can weaken detector evidence through paraphrasing \citep{sadasivan2
 
 \paragraph*{Deployment multiplicity and abstention.}
 We control one null-document decision in \eqref{eq:target}. To screen a collection of documents or rerun one document under several policies, practitioners need additional multiplicity accounting for deployment-wide false-discovery or family-wise control. Stopping for futility can reduce cost and false alerts at the expense of power. We will retain an insufficient-evidence label for those stops.
+
+\paragraph*{Base rates, predictive value, and privacy.}
+A conformal \(p\)-value is not a posterior probability. At a low base rate of AI-assisted documents, even a valid alert rule can have low positive predictive value; we will report base-rate and predictive-value caveats with any deployment claim and will not present an alert as a probability of authorship. The prototype stores configuration, \(p\)-values, and timings in its audit log, not document text; uploaded documents are processed locally and are not retained beyond the job. Any deployment that retains text or shares audit records needs its own privacy review.
 
 \paragraph*{Human oversight.}
 Reviewers may use the proposed system to prioritize documents for inspection. We will attach the calibration population, model and policy versions, inspected extent, error target, and unsupported conditions to each alert. Reviewers must seek corroborating evidence before making disciplinary, employment, publication, or authorship decisions. We will use licensed data, minimize storage of identifying text, and obtain institutional review before new human-data collection where required.
@@ -633,16 +905,35 @@ We will judge adaptive inspection by power and cost at the stated error target. 
 
 \section{Conclusion}
 
-We propose to test adaptive within-document inspection against fixed policies at a shared false-alert target. Under document-level exchangeability, we can protect the allowed inspection path through fixed error allocation or calibration of a frozen policy's complete-path maximum. Neither construction requires independent tokens. We must evaluate detection power and computation cost on held-out alternatives, audit shifts in the human reference population, and measure the calibration burden. Those experiments will determine whether a short scan offers useful savings and identify cases that require further inspection or abstention.
+We proposed and tested a finite-sample protocol for adaptive within-document screening under a shared false-alert target. The held-out RealDet prototype test gives the first clean answer: at \(n=50\) per class and \(m=4000\), Construction B met the joint \(\ge20\%\) cost-reduction and power non-inferiority criterion at \(\alpha=0.05\) and \(0.10\), but not at \(\alpha=0.01\), where it reduced cost by 18.4\%. B was the strongest construction on this corpus, but its human counts were \(2/50\) at \(\alpha=0.05\) and \(3/50\) at \(\alpha=0.10\), above nominal; the intervals include \(\alpha\), so this is a warning rather than a validity failure. The focused-A variant raised AI alerts from \(11/50\) to \(22/50\) at \(\alpha=0.05\) and from \(15/50\) to \(33/50\) at \(\alpha=0.10\), with no additional human alerts, at a 1--6\% token-cost increase.
+
+These results are single-corpus and single-model. They do not establish multi-corpus robustness, generator-shift performance, length-stratified coverage, or a validated human FPR at low \(\alpha\). The next test is the preregistered multi-corpus study with disjoint audit data, length bins, and an independent human audit large enough to certify the low-error arm. RQ4 remains open.
 
 \ifSpringerFormat
   \backmatter
 \fi
 
+\section*{Formal verification}
+
+A self-contained Lean~4 core audits the fixed-design mathematics used here: the
+tie-tolerant rank lemma, the exact \(m+1\) p-value identity, the freezing lemma,
+the weighted union bound, Construction~A, the data-dependent executed-subset
+containment, the finite-path containment, the running maximum, and the
+measurability of the path-alert event. The current build audits fourteen
+declarations, all depending only on
+\texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}; the
+\texttt{\#print axioms} gate is part of \texttt{analysis/lean/build.sh}. This
+core does not formalize the text-sampling design, the specific detector scores,
+the conditional-on-development quantifier, the Simes/Benjamini--Yekutieli path,
+or the Mondrian stratum theorem. We identify reusable formalizations of the
+last two (and of the rank p-value, Bonferroni, and Clopper--Pearson bounds) in
+\texttt{analysis/lean/REUSE.md}; they are cited as external formalizations and
+are not part of this project's axiom audit.
+
 \section*{Statements and Declarations}
 
 \subsection*{Manuscript status}
-We checked the literature on 7 September 2026 against primary papers and publisher or proceedings records. The accompanying Burnwatch prototype implements Constructions A and B and the fixed \texttt{ll@1024} comparator, including resolution-aware error allocations for A. Historical study reports exist under \texttt{study\_report.md} and \texttt{study\_report\_realdet.md}; Section~\ref{sec:results} summarizes their joint primary criterion (Construction~B passed \(14/18\) cells; most passes were cost-limb-only at near-zero power). Those reports predate two implementation fixes, omit valid early-decision, subgroup, paraphrase, and length-bin analyses, and use a single GPT-2 scorer with synthetic mixed-authorship splices. The designed multi-corpus study has not been completed. We present the propositions as consequences of the stated assumptions and make no claim of new foundational results.
+We checked the literature on 7 September 2026 and revised the manuscript on 4 November 2026 and 10 December 2026 against primary papers and publisher or proceedings records. This revision repositions the paper as a methodological note on reference-population deviation screening, states explicitly that the constructions buy computation and valid stopping rather than power, adds the theorem-to-literature map and notation table, corrects the proof of Lemma~\ref{lem:rank}, and adds the data-integrity audit of the historical pilot. The accompanying Burnwatch prototype implements Constructions A and B, the Simes refinement, focused A, full-family B, and the fixed \texttt{ll@1024} comparator, including resolution-aware error allocations for A. Section~\ref{sec:prototype-test} reports a held-out single-corpus RealDet test with 50 documents per class; it is a prototype test, not the multi-corpus validation. Historical study reports exist under \texttt{study\_report.md} and \texttt{study\_report\_realdet.md}; Section~\ref{sec:results} summarizes the historical pilot as a dry run. A post hoc audit found that the RAID/DetectRL evaluation texts are JSON-wrapped and the human evaluation split is in-sample, so the \(14/18\) count is not used as validation. Those reports predate the text-loader fix, the disjoint evaluation split, the metadata corrections, and the Construction~A active-set denominator fix; they omit valid early-decision, subgroup, paraphrase, and length-bin analyses, and use a single GPT-2 scorer with synthetic mixed-authorship splices. The designed multi-corpus study has not been completed. We present the propositions as consequences of the stated assumptions and make no claim of new foundational results.
 
 \subsection*{Funding}
 No funding was received to assist with the preparation of this manuscript. Authors must confirm or amend this statement before submission.
@@ -654,7 +945,11 @@ The authors declare no competing interests that are relevant to the content of t
 The Burnwatch implementation accompanies this manuscript in the repository. Public benchmark subsets (RAID, DetectRL, RealDet, and Binoculars corpora) remain under their original licenses. We will release eligible materials within source-data licenses and privacy constraints. No proprietary datasets were generated for this proposal paper.
 
 \subsection*{Code availability}
-Source code for the prototype is available in the accompanying repository. A versioned release will be linked at submission.
+Source code for the prototype and the Lean proof audit is available at
+\url{https://github.com/mrphilo420/Burnwatch}. The repository includes the
+calibration manifest, the SQLite job journal, the worker entry point, and the
+tests used for the counts reported here. A versioned release will be tagged at
+submission.
 
 \subsection*{Author contributions}
 CRediT roles must be confirmed by all authors before submission. Tentative roles: C.\,M.\,Balagtas, conceptualization and original draft; M.\,J.\,Buluran, methodology and software; J.\,R.\,Durmiendo, validation and investigation; R.\,E.\,Lopez, supervision and review editing. All authors reviewed and approved the final manuscript.
@@ -685,28 +980,40 @@ Fix action \(a\), and let \(H_1,\ldots,H_m,X\) be exchangeable values of \(S_a\)
 \[
  p_a(X)=\frac{1+\sum_{i=1}^{m}\ind\{S_a(H_i)\geq S_a(X)\}}{m+1}.
 \]
-Then for every real \(u\),
+Then for every \(u\in[0,1]\),
 \[
  \Prob\{p_a(X)\leq u\}\leq u.
 \]
 In particular, with \(\alpha_a=\alpha w_a\) and nonnegative weights summing to at most one, \(\sum_a\Prob\{p_a\leq\alpha_a\}\leq\alpha\).
 \end{lemma}
 \begin{proof}
-Exchangeability implies the joint distribution of \((S_a(H_1),\ldots,S_a(H_m),S_a(X))\) is invariant under permutations. For any fixed real \(z\), the rank of \(z\) among the \(m+1\) exchangeable values,
+Write \((V_0,\ldots,V_m)=(S_a(X),S_a(H_1),\ldots,S_a(H_m))\), and for \(i=0,\ldots,m\) define
 \[
- R(z)=1+\sum_{i=0}^{m}\ind\{V_i>z\},\qquad
- (V_0,\ldots,V_m)=(S_a(X),S_a(H_1),\ldots,S_a(H_m)),
+ R_i=1+\sum_{j\neq i}\ind\{V_j\geq V_i\}.
 \]
-is a uniformly distributed element of \(\{1,\ldots,m+1\}\) whenever the \(V_i\) are almost surely distinct. With ties, the weak upper rank
+Then \(p_a(X)=R_0/(m+1)\). We first prove a deterministic counting bound. For \(\kappa\in\{0,\ldots,m+1\}\), let
 \[
- \widetilde R(z)=1+\sum_{i=0}^{m}\ind\{V_i\geq z\}-\ind\{V_0\geq z\}
+ S_\kappa=\{i:R_i\leq\kappa\}.
 \]
-dominates the position in the sorted array, so
+If \(S_\kappa\) is empty, then \(|S_\kappa|\leq\kappa\). Otherwise choose \(i_0\in S_\kappa\) with minimal \(V_{i_0}\). For every \(i\in S_\kappa\), \(V_i\geq V_{i_0}\), so
 \[
- \Prob\{\widetilde R(S_a(X))\leq k\}\leq \frac{k}{m+1}.
+ S_\kappa\subseteq\{j:V_j\geq V_{i_0}\}.
 \]
-Setting \(k=\lfloor u(m+1)\rfloor\) yields the claim. The weight statement is the union bound with \(\sum_a w_a\leq1\).
+The set on the right has cardinality \(R_{i_0}\), and \(R_{i_0}\leq\kappa\) because \(i_0\in S_\kappa\). Hence \(|S_\kappa|\leq\kappa\).
+
+Exchangeability gives \(\Prob(R_i\leq\kappa)=\Prob(R_0\leq\kappa)\) for every \(i\): the transposition \(0\leftrightarrow i\) preserves the joint law, and \(R_i(v)=R_0(v\circ\tau)\). Therefore
+\[
+ (m+1)\Prob(R_0\leq\kappa)
+ =\sum_{i=0}^{m}\Prob(R_i\leq\kappa)
+ =\Expect|S_\kappa|
+ \leq \kappa.
+\]
+Thus \(\Prob(R_0\leq\kappa)\leq \kappa/(m+1)\). For \(u\in[0,1]\), set \(\kappa=\lfloor u(m+1)\rfloor\). Since \(R_0\) is an integer, \(R_0/(m+1)\leq u\) if and only if \(R_0\leq\kappa\), and \(\kappa/(m+1)\leq u\). This yields the claim. The weight statement is the union bound with \(\sum_a w_a\leq1\).
 \end{proof}
+
+\begin{remark}
+The uniform object is the rank of the random test value \(V_0\), not the rank of an arbitrary fixed threshold. For a fixed \(z\), the rank of \(z\) among the \(V_i\) need not be uniform; the randomization over \(V_0\) supplies the uniformity. This is why the proof ranks \(V_0\) rather than a fixed score.
+\end{remark}
 
 Weak inequalities are required for ties: using strict inequalities can concentrate ranks at one under constant scores.
 
@@ -749,9 +1056,9 @@ Koning and van Meer show how to induce anytime-valid sequential tests from termi
 
 \subsection{Calibration resolution for equal weights}\label{app:resolution}
 
-With \(n\) equal-weight active actions, \(w=1/n\) and \(\alpha_a=\alpha/n\). Feasibility \eqref{eq:resolution} requires
+With \(K\) equal-weight active actions, \(w=1/K\) and \(\alpha_a=\alpha/K\). Feasibility \eqref{eq:resolution} requires
 \[
- m\geq \left\lceil\frac{n}{\alpha}\right\rceil-1.
+ m\geq \left\lceil\frac{K}{\alpha}\right\rceil-1.
 \]
 For the prototype family of sixteen actions at equal weight:
 \begin{itemize}
@@ -759,7 +1066,7 @@ For the prototype family of sixteen actions at equal weight:
 \item \(\alpha=0.01\): \(m\geq 1{,}599\);
 \item \(\alpha=0.001\): \(m\geq 15{,}999\).
 \end{itemize}
-A development-frozen rule may concentrate the budget on \(k=\lfloor\alpha(m+1)\rfloor\) active actions with weight \(1/k\) each and zero elsewhere; then the active weights satisfy \(k\cdot(1/k)\leq1\) and each active action meets \eqref{eq:resolution} at the current \(m\). Remaining registered actions receive \(w=0\) and cannot alert.
+A development-frozen rule may concentrate the budget on \(K_{\rm act}=\lfloor\alpha(m+1)\rfloor\) active actions with weight \(1/K_{\rm act}\) each and zero elsewhere; then the active weights satisfy \(K_{\rm act}\cdot(1/K_{\rm act})\leq1\) and each active action meets \eqref{eq:resolution} at the current \(m\). Remaining registered actions receive \(w=0\) and cannot alert.
 
 \subsection{Marginal validity under a shifted test law}\label{app:shift}
 
@@ -778,7 +1085,7 @@ A fixed calibration sample \(\calH=h\) can have conditional FPR
 
 \section{Prototype walkthrough with screenshots}\label{app:ui}
 
-This appendix walks through the Burnwatch web prototype that implements Constructions~A and~B, the fixed \texttt{ll@1024} comparator interface, and the calibration-resolution table used in the main text. Screenshots were captured from a local instance at \texttt{http://127.0.0.1:5010} under the default RealDet calibration bundle (\(m=260\), development size \(50\), GPT-2 scorer). The UI is a single page with three tabs---Screen, How it Works, and FAQ---served by a Flask process; all scoring runs server-side.
+This appendix walks through the Burnwatch web prototype that implements Constructions~A and~B, the Simes refinement, the fixed \texttt{ll@1024} comparator interface, and the calibration-resolution table used in the main text. Screenshots were captured from a local instance at \texttt{http://127.0.0.1:5010} under the default RealDet calibration bundle (\(m=260\), development size \(50\), GPT-2 scorer). The UI is a single page with four tabs---Screen, Benchmark, How it works, and FAQ---served by a Flask process; all scoring runs server-side. Screenshots were captured from the prototype at the time of the pilot; the live interface may differ in layout and tab labels.
 
 \subsection{Launching the prototype}
 
@@ -974,11 +1281,27 @@ Watermark in the classroom: A conformal framework for adaptive AI usage detectio
 Harvard Data Science Review \textbf{8}(1) (2026).
 \url{https://doi.org/10.1162/99608f92.072aebb0}
 
-\bibitem[SciPy developers(2026)]{scipyks}
-SciPy developers:
-\texttt{scipy.stats.ks\_2samp}: Two-sample Kolmogorov--Smirnov test.
-SciPy reference documentation. Accessed 7 September 2026.
-\url{https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html}
+\bibitem[Massey(1951)]{massey1951}
+Massey, F.J.:
+The Kolmogorov--Smirnov test for goodness of fit.
+Journal of the American Statistical Association \textbf{46}(253), 68--78 (1951).
+\url{https://doi.org/10.1080/01621459.1951.10500769}
+
+\bibitem[Westfall and Young(1993)]{westfall1993}
+Westfall, P.H., Young, S.S.:
+Resampling-Based Multiple Testing: Examples and Methods for p-Value Adjustment.
+Wiley, New York (1993).
+
+\bibitem[Romano and Wolf(2005)]{romano2005}
+Romano, J.P., Wolf, M.:
+Exact and approximate stepdown methods for multiple hypothesis testing.
+Journal of the American Statistical Association \textbf{100}(469), 94--108 (2005).
+\url{https://doi.org/10.1198/016214504000000539}
+
+\bibitem[Sarkar(1998)]{sarkar1998}
+Sarkar, S.K.:
+Some probability inequalities for ordered MTP2 random variables: a proof of the Simes conjecture.
+The Annals of Statistics \textbf{26}(2), 494--504 (1998).
 
 \bibitem[Hoeffding(1963)]{hoeffding1963}
 Hoeffding, W.:
@@ -1015,6 +1338,42 @@ Liang, W., Yuksekgonul, M., Mao, Y., Wu, E., Zou, J.:
 GPT detectors are biased against non-native English writers.
 Patterns \textbf{4}(7), 100779 (2023).
 \url{https://doi.org/10.1016/j.patter.2023.100779}
+
+\bibitem[TextSight(2026)]{textsight2026}
+TextSight:
+AI text detection: a control set that does not flatter detectors.
+Hugging Face dataset (2026).
+\url{https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026}
+
+\bibitem[Artemova et al.(2024)]{beemo2024}
+Artemova, E., et al.:
+Beemo: Benchmark of expert-edited machine-generated outputs.
+arXiv:2411.04032 (2024).
+\url{https://arxiv.org/abs/2411.04032}
+
+\bibitem[Li et al.(2024)]{mage2024}
+Li, Y., Li, Q., Cui, L., Bi, W., Wang, Z., Wang, L., Yang, L., Shi, S., Zhang, Y.:
+MAGE: Machine-generated text detection in the wild.
+arXiv:2305.13242 (2024).
+\url{https://arxiv.org/abs/2305.13242}
+
+\bibitem[Guo et al.(2023)]{guo2023hc3}
+Guo, B., Zhang, X., Wang, Z., Jiang, M., Nie, J., Ding, Y., Yue, J., Wu, Y.:
+How close is ChatGPT to human experts? Comparison corpus, evaluation, and detection.
+arXiv:2301.07597 (2023).
+\url{https://arxiv.org/abs/2301.07597}
+
+\bibitem[Sarvazyan et al.(2023)]{autextification2023}
+Sarvazyan, A.-M., et al.:
+AuTexTification: Automated text identification shared task.
+arXiv:2309.11285 (2023).
+\url{https://arxiv.org/abs/2309.11285}
+
+\bibitem[Wang et al.(2024)]{m4gt2024}
+Wang, Y., Mansurov, J., Ivanov, P., Su, J., Shelmanov, A., Tsvigun, A., Afzal, O.M., Mahmoud, T., Puccetti, G., Arnold, T., et al.:
+M4GT-Bench: Evaluation benchmark for black-box machine-generated text detection.
+arXiv:2402.11175 (2024).
+\url{https://arxiv.org/abs/2402.11175}
 
 \end{thebibliography}
 

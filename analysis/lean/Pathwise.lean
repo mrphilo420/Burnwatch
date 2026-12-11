@@ -249,4 +249,27 @@ theorem constructionA_superuniform
   exact rank_superuniform P (V a) (hV a) (h_exch a) (α * w a)
     (mul_nonneg hα (hw a))
 
+/-- **Construction A with data-dependent execution.**  The executed subset may
+be chosen from the observed scores; the union bound covers whichever registered
+actions ran.  This is the formal counterpart of the prototype's early-exit
+`screen_a`: no fixed execution order is required. -/
+theorem constructionA_executed_superuniform
+    {A : Type*} [Fintype A] [DecidableEq A]
+    (P : Measure Ω) [IsProbabilityMeasure P]
+    (V : A → Fin n → Ω → ℝ) (hV : ∀ a i, Measurable (V a i))
+    (h_exch : ∀ a, Exchangeable P (V a))
+    (α : ℝ) (hα : 0 ≤ α)
+    (w : A → ℝ) (hw : ∀ a, 0 ≤ w a) (hsum : ∑ a, w a ≤ 1)
+    (exec : Ω → Finset A) :
+    P {ω | ∃ a ∈ exec ω, (upperRank (fun j => V a j ω) 0 : ℝ) / n ≤ α * w a}
+      ≤ ENNReal.ofReal α := by
+  have hsub :
+      {ω | ∃ a ∈ exec ω, (upperRank (fun j => V a j ω) 0 : ℝ) / n ≤ α * w a}
+        ⊆ ⋃ a, {ω | (upperRank (fun j => V a j ω) 0 : ℝ) / n ≤ α * w a} := by
+    intro ω h
+    rcases h with ⟨a, _ha, hle⟩
+    exact Set.mem_iUnion.mpr ⟨a, hle⟩
+  exact le_trans (measure_mono hsub)
+    (constructionA_superuniform P V hV h_exch α hα w hw hsum)
+
 end SteinGate.AIDetector

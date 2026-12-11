@@ -86,6 +86,7 @@ DEFAULT_APP_CONFIG = {
     "cache_dir": os.path.expanduser("~/.cache"),
     "audit_log": os.environ.get("BURNWATCH_AUDIT_LOG", "audit_log.jsonl"),
     "start_worker": os.environ.get("BURNWATCH_NO_WORKER") != "1",
+    "sparse_a": False,
 }
 _initialized = False
 _worker_started = False
@@ -124,7 +125,8 @@ queue_cond = threading.Condition()
 jobs = job_store.memory
 
 MIN_TEXT_WORDS = C.MIN_TOKENS
-MAX_TEXT_WORDS = 2000
+MAX_TEXT_CHARS = 10000
+MAX_TEXT_WORDS = 2000          # sampling-window cap (words)
 DEFAULT_SAMPLE_WINDOW_WORDS = 900
 JOB_TIMEOUT = 3600
 
@@ -215,6 +217,21 @@ def ensure_bundle(model, corpus, binoculars, fastdetect, build=True):
         calibration_state.update(status="ready", model=model, corpus=corpus,
                                  detail=f"Loaded from cache: {b.m} calibration documents")
         return b
+    if os.path.exists(path):
+        # Fast path after adding a lexical detector: reuse the stored model
+        # scores and recompute only the new columns plus the dev set.
+        try:
+            old = C.CalibrationBundle.load(path)
+            b = C.upgrade_bundle_for_turnitout(path, old)
+        except Exception as exc:
+            print(f"[app] turnitout cache upgrade skipped: {exc}", flush=True)
+            b = None
+        if b is not None:
+            with bundle_lock:
+                bundles[(model, corpus, binoculars, fastdetect)] = b
+            calibration_state.update(status="ready", model=model, corpus=corpus,
+                                     detail=f"Upgraded cache with turnitout: {b.m} calibration documents")
+            return b
     if build:
         return build_calibration_bg(model, corpus, None)
     raise ConnectionError(
@@ -262,12 +279,21 @@ def run_file_screen(job):
     text = " ".join(text.split())
     original_words = len(text.split())
     sampling_mode = job.get("sampling", "prefix")
-    truncated = sampling_mode == "prefix" and original_words > MAX_TEXT_WORDS
+    truncated = sampling_mode == "prefix" and len(text) > MAX_TEXT_CHARS
     if truncated:
-        text = " ".join(text.split()[:MAX_TEXT_WORDS])
-    text, sampling = sample_upload_text(
-        text, sampling_mode, job.get("sampling_seed"),
-        job.get("window_words", DEFAULT_SAMPLE_WINDOW_WORDS))
+        text = text[:MAX_TEXT_CHARS]
+    if sampling_mode == "prefix":
+        # The 10,000-character cap is the prefix view; do not apply a second
+        # word-window truncation to it.
+        sampling = {
+            "mode": "prefix", "seed": None, "start_word": 0,
+            "window_words": len(text.split()),
+            "original_words": original_words, "calibrated": True,
+        }
+    else:
+        text, sampling = sample_upload_text(
+            text, sampling_mode, job.get("sampling_seed"),
+            job.get("window_words", DEFAULT_SAMPLE_WINDOW_WORDS))
     n_words = len(text.split())
     if n_words < MIN_TEXT_WORDS:
         raise ValueError(
@@ -374,7 +400,7 @@ def run_model_switch(job):
         "fastdetect": fast,
         "m": b.m,
         "n_actions": b.n_actions,
-        "resolution": C.resolution_table(b.m),
+        "resolution": C.resolution_table(b.m, sparse=C.USE_SPARSE_A),
         "elapsed_seconds": round(time.time() - job["created"], 1),
     }
 
@@ -464,7 +490,8 @@ def api_status():
     cal["binoculars"] = C.USE_BINOCULARS
     cal["fastdetect"] = C.USE_FASTDETECT
     cal["n_actions"] = len(C.active_detectors()) * len(C.BUDGETS)
-    cal["resolution"] = C.resolution_table(CFG["m"])
+    cal["resolution"] = C.resolution_table(CFG["m"], sparse=C.USE_SPARSE_A)
+    cal["sparse_a"] = C.USE_SPARSE_A
     cal["models"] = MODELS
     def _cache_ready(model, corpus, bino, fast):
         p = C.cache_path(model.replace("/", "_"), CFG["m"], CFG["n_dev"],
@@ -515,12 +542,15 @@ def api_detect():
     n_words = len(text.split())
     if n_words < MIN_TEXT_WORDS:
         return jsonify({"error": f"Text too short: please provide at least {MIN_TEXT_WORDS} words (currently {n_words})."}), 400
-    if n_words > MAX_TEXT_WORDS:
-        return jsonify({"error": f"Text too long: maximum {MAX_TEXT_WORDS} words (currently {n_words})."}), 400
+    if len(text) > MAX_TEXT_CHARS:
+        return jsonify({"error": f"Text too long: maximum {MAX_TEXT_CHARS:,} characters "
+                                 f"(currently {len(text):,})."}), 400
 
     construction = payload.get("construction") or "both"
-    if construction not in ("A", "B", "Simes", "both"):
-        return jsonify({"error": "construction must be 'A', 'B', 'Simes', or 'both'."}), 400
+    if construction not in ("A", "A_sparse", "A_sparse2", "B", "B_full",
+                            "Simes", "Mondrian", "both"):
+        return jsonify({"error": "construction must be 'A', 'A_sparse', 'A_sparse2', "
+                                 "'B', 'B_full', 'Simes', 'Mondrian', or 'both'."}), 400
     try:
         alpha = _parse_alpha(payload.get("alpha", 0.05))
     except ValueError as exc:
@@ -615,6 +645,10 @@ def api_upload():
         return jsonify({"error": "No file received — the field must be named 'file'."}), 400
     f = request.files["file"]
     name = (f.filename or "").strip()
+    # Reject clearly oversized bodies before materializing the upload. The
+    # multipart envelope adds a little overhead, hence the 1 MB allowance.
+    if request.content_length and request.content_length > docutils.MAX_FILE_BYTES + 1024 * 1024:
+        return jsonify({"error": f"File too large (max {docutils.MAX_FILE_BYTES // (1024 * 1024)} MB)."}), 413
     data = f.read()
     ok, err = docutils.validate(name, data)
     if not ok:
@@ -719,6 +753,7 @@ def create_app(config=None):
     C.CORPUS = cfg["corpus"]
     C.USE_BINOCULARS = effective_binoculars(cfg["base_model"], cfg["binoculars"])
     C.USE_FASTDETECT = effective_fastdetect(cfg["base_model"], cfg["fastdetect"])
+    C.USE_SPARSE_A = bool(cfg.get("sparse_a", False))
     os.environ["XDG_CACHE_HOME"] = cfg["cache_dir"]
 
     print(f"[app] conformal engine · {C.BASE_MODEL} on {C.DEVICE} · corpus={C.CORPUS} "
@@ -766,6 +801,8 @@ if __name__ == "__main__":
                         help="append-only JSONL audit log path")
     parser.add_argument("--no-worker", action="store_true",
                         help="web tier only; run python -m burnwatch.worker separately")
+    parser.add_argument("--sparse-a", action="store_true",
+                        help="focused Construction A: one fixed action at weight 1")
     args = parser.parse_args()
     if args.host not in ("127.0.0.1", "localhost", "::1") and not os.environ.get("BURNWATCH_ALLOW_REMOTE"):
         parser.error("refusing non-loopback --host without BURNWATCH_ALLOW_REMOTE=1")

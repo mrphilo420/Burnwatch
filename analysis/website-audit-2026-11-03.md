@@ -178,21 +178,22 @@ result table shows lowercase `k` and the corrected formula.
 
 ### W6 — Website / draft / authoritative PDF divergence (major)
 
-**Evidence.** The website and `Conformal_v2.pdf` implement three paths
-(A, Simes, B); `paper/main.tex` presents only A and B and does not mention
-Simes. The paper's Appendix B describes “Constructions A and B” and “three
-tabs—Screen, How it Works, and FAQ”; the live UI has Screen/Benchmark and dead
-How/FAQ panels.
+**Evidence.** At audit time, the website and `Conformal_v2.pdf` implemented
+three paths (A, Simes, B), while the pre-revision `paper/main.tex` presented
+only A and B. The 4 November 2026 revision of `paper/main.tex` now adds the
+Simes refinement and the retitle; `Conformal_v2.pdf` still has the pre-revision
+title and has not been regenerated. The paper's Appendix B still describes
+“Constructions A and B” and the pre-fix three-tab UI.
 
-**Why it matters.** The review of `paper/main.tex` does not cover the Simes
-path that the website exposes, and the website's navigation does not match the
-paper's Appendix B. A reader cannot tell which manuscript the interface
-implements.
+**Why it matters.** The pre-revision review did not cover the Simes path that
+the website exposes; the revised `paper/main.tex` now does, but
+`Conformal_v2.pdf` and Appendix B have not been regenerated. A reader cannot
+tell which manuscript the interface implements.
 
 **Fix.** State the authoritative manuscript in the UI (the README says
-`Conformal_v2.pdf`). Either add the Simes refinement to `paper/main.tex` or
-label Simes as an extension of the draft. Align the Appendix B tab description
-with the live UI after W1.
+`Conformal_v2.pdf`). The revised `paper/main.tex` now includes Simes; regenerate
+`Conformal_v2.pdf` from the revised source, or label Simes as an extension of
+the draft. Align the Appendix B tab description with the live UI after W1.
 
 ### W7 — Simes / Benjamini–Yekutieli guarantee needs the global-null step (major)
 
@@ -277,6 +278,23 @@ disabled in functional-only mode,” `templates/index.html:1632`), but the
 **Fix.** Remove the dead banner code, or restore the banner with a working FAQ
 route after W1. If kept, make the “Learn more” link scroll to the FAQ panel.
 
+### W14 — Simes resolution count is the perfectly dependent case (major)
+
+**Evidence.** The Method table reports Simes as resolvable at \(m\ge67\)
+(\(\alpha=0.05\)) and \(m\ge338\) (\(\alpha=0.01\)), using the level
+\(\alpha/H_K\). That is the perfectly dependent resolution from Proposition
+4.8(iii). The general Simes step-up has smallest threshold
+\(\alpha/(K H_K)\), so a conservative sufficient count is
+\(m\ge K H_K/\alpha-1\), much larger.
+
+**Why it matters.** The “resolvable” checkmark can be read as a general
+guarantee that Simes can reject at the current \(m\). It is a best-case
+(perfectly dependent) count, not a general rank-1 threshold.
+
+**Fix.** Label the Simes count “perfectly dependent” or report both the
+best-case and the conservative counts. The revised `paper/main.tex` now states
+this qualification in the Simes paragraph.
+
 ### W13 — Appendix B screenshots and tab text are now stale (minor)
 
 **Evidence.** The paper's Appendix B describes “three tabs—Screen, How it
@@ -312,8 +330,9 @@ them as plain status text. The “Settings” modal already exists.
    Simes; add the global-null/FDR=FWER sentence to Proposition 4.8(ii).
 3. **W9** — port the benchmark's `skip = m + n_dev` logic into `study.py` to
    fix the paper's in-sample human FPR.
-4. **W8/W11/W12/W13** — cleanup and cross-artifact wording; regenerate the
-   Appendix B screenshots; add the NaN unit test to the test suite.
+4. **W8/W11/W12/W13/W14** — cleanup and cross-artifact wording; label the
+   Simes count as perfectly dependent or add the conservative count; regenerate
+   the Appendix B screenshots; add the NaN unit test to the test suite.
 
 ## Screenshots
 

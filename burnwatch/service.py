@@ -38,7 +38,7 @@ def screen_document(text: str, bundle, alpha: float, construction: str = "both",
     upload path, and future CLI should call this function.
     """
     if construction == "both":
-        ra = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
+        ra = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens, sparse=C.USE_SPARSE_A)
         ra["verdict"] = verdict_for(ra)
         rs = C.screen_simes(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
         rs["verdict"] = verdict_for(rs)
@@ -47,9 +47,19 @@ def screen_document(text: str, bundle, alpha: float, construction: str = "both",
         return {"construction": "both", "alpha": alpha, "m": bundle.m,
                 "A": ra, "S": rs, "B": rb, "text": text}
     if construction == "A":
-        res = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
+        res = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens, sparse=C.USE_SPARSE_A)
+    elif construction == "A_sparse":
+        res = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens,
+                         weights=C.SPARSE_A_WEIGHTS)
+    elif construction == "A_sparse2":
+        res = C.screen_a(text, bundle, alpha, pre=pre, n_tokens=n_tokens,
+                         weights=C.SPARSE_A2_WEIGHTS)
+    elif construction == "B_full":
+        res = C.screen_b_full(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
     elif construction == "Simes":
         res = C.screen_simes(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
+    elif construction == "Mondrian":
+        res = C.screen_b(text, bundle, alpha, pre=pre, n_tokens=n_tokens, mondrian=True)
     else:
         res = C.screen_b(text, bundle, alpha, pre=pre, n_tokens=n_tokens)
     res["verdict"] = verdict_for(res)

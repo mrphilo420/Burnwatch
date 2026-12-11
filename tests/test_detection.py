@@ -14,6 +14,7 @@ thresholds below keep roughly a factor of two of headroom.
 """
 
 import glob
+import json
 import os
 import unittest
 
@@ -42,6 +43,23 @@ def _calibration_cache():
         try:
             m = int(os.path.basename(path).split("_")[-2])
         except ValueError:
+            continue
+        meta_path = path + ".json"
+        if not os.path.exists(meta_path):
+            continue
+        try:
+            with open(meta_path) as stream:
+                meta = json.load(stream)
+        except (OSError, ValueError):
+            continue
+        cfg = meta.get("config") or {}
+        if (meta.get("schema_version") != 2
+                or cfg.get("corpus") != CORPUS
+                or cfg.get("detectors") != conformal.active_detectors()
+                or cfg.get("route") != [[d, b] for d, b in conformal.DEFAULT_ROUTE]
+                or cfg.get("slop_version") != conformal.slop.SLOP_VERSION
+                or cfg.get("turnitout_layer_version")
+                != conformal.slop.TURNITOUT_LAYER_VERSION):
             continue
         if min_m <= m and m > best_m:
             best, best_m = path, m

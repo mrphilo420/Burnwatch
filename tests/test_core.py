@@ -3,9 +3,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 import conformal
 import docutils
 import slop
+from burnwatch.domain.stats import (
+    DEFAULT_LENGTH_EDGES,
+    length_stratum,
+    mondrian_conformal_p,
+)
 
 
 class ConformalCoreTests(unittest.TestCase):
@@ -18,6 +25,16 @@ class ConformalCoreTests(unittest.TestCase):
         self.assertEqual(conformal.resolution_a(0, 0.01, 1 / 12), 1199)
         self.assertEqual(conformal.resolution_a(0, 0.001, 1 / 12), 11999)
         self.assertEqual(conformal.resolution_a(260, 0.01, 1 / 16), 1599)
+
+    def test_sparse_a_plan_uses_one_full_weight_action(self):
+        plan = conformal.a_weight_plan(4000, 0.05, 20, sparse=True)
+        self.assertEqual(plan["n_active"], 1)
+        self.assertEqual(plan["w"], 1.0)
+        self.assertTrue(plan["resolution_ok"])
+        weights = conformal.default_a_weights(4000, 0.05, sparse=True)
+        self.assertEqual(weights[conformal.DEFAULT_A_ACTION], 1.0)
+        self.assertAlmostEqual(sum(weights.values()), 1.0)
+        self.assertEqual(sum(1 for w in weights.values() if w > 0), 1)
 
     def test_simes_resolution_matches_the_manuscript_table(self):
         self.assertAlmostEqual(conformal.harmonic(12), 3.103210678, places=8)
@@ -54,17 +71,19 @@ class ConformalCoreTests(unittest.TestCase):
 
     def test_resolution_table_carries_simes_and_table2(self):
         table = conformal.resolution_table(260)
-        self.assertEqual(table["n_actions"], 16)
-        self.assertAlmostEqual(table["harmonic"], conformal.harmonic(16))
+        n_actions = len(conformal.active_detectors()) * len(conformal.BUDGETS)
+        self.assertEqual(table["n_actions"], n_actions)
+        self.assertAlmostEqual(table["harmonic"], conformal.harmonic(n_actions))
         by_alpha = {row["alpha"]: row for row in table["rows"]}
         row = by_alpha[0.05]
-        self.assertEqual(row["simes_m_req"], conformal.resolution_simes(0.05, 16))
+        self.assertEqual(row["simes_m_req"],
+                         conformal.resolution_simes(0.05, n_actions))
         self.assertTrue(row["simes_ok"])
         self.assertTrue(row["b_ok"])
-        self.assertEqual(row["simes_first_step"], 5)
-        self.assertFalse(by_alpha[0.01]["simes_ok"])   # needs m >= 338
+        self.assertEqual(row["simes_first_step"], 6)
+        self.assertFalse(by_alpha[0.01]["simes_ok"])   # needs m >= 359
         t2 = table["table2"]
-        self.assertEqual([r["m"] for r in t2["calibration_a"]], [319, 1599, 15999])
+        self.assertEqual([r["m"] for r in t2["calibration_a"]], [399, 1999, 19999])
         self.assertEqual([r["m"] for r in t2["calibration_b"]], [19, 99, 999])
         self.assertEqual([r["n0"] for r in t2["audit_zero_events"]], [59, 299, 2995])
         self.assertEqual([r["n_dev"] for r in t2["reference_tail"]], [200, 1000, 10000])
@@ -133,6 +152,72 @@ class DocumentValidationTests(unittest.TestCase):
         ok, error = docutils.validate("sample.txt", b"x" * (docutils.MAX_FILE_BYTES + 1))
         self.assertFalse(ok)
         self.assertIn("too large", error)
+
+
+class MondrianConformalTests(unittest.TestCase):
+    def test_length_strata_boundaries(self):
+        self.assertEqual(DEFAULT_LENGTH_EDGES, (128, 512))
+        self.assertEqual(length_stratum("word " * 128), 0)
+        self.assertEqual(length_stratum("word " * 129), 1)
+        self.assertEqual(length_stratum("word " * 512), 1)
+        self.assertEqual(length_stratum("word " * 513), 2)
+        with self.assertRaises(ValueError):
+            length_stratum("word", edges=(10, 10))
+
+    def test_mondrian_p_uses_only_the_test_stratum(self):
+        scores = [0.1, 0.2, 0.9, 0.95]
+        strata = [0, 0, 1, 1]
+        p, m_used, fallback = mondrian_conformal_p(
+            scores, 0.93, strata, 1, min_stratum=1
+        )
+        self.assertAlmostEqual(p, 2.0 / 3.0)
+        self.assertEqual(m_used, 2)
+        self.assertFalse(fallback)
+        pooled, pooled_m, _ = mondrian_conformal_p(
+            scores, 0.93, strata, 1, min_stratum=3
+        )
+        self.assertAlmostEqual(pooled, 2.0 / 5.0)
+        self.assertEqual(pooled_m, 4)
+
+    def test_mondrian_p_falls_back_for_a_sparse_stratum(self):
+        p, m_used, fallback = mondrian_conformal_p(
+            [0.1, 0.2, 0.9], 0.85, [0, 0, 1], 1, min_stratum=2
+        )
+        self.assertAlmostEqual(p, 2.0 / 4.0)
+        self.assertEqual(m_used, 3)
+        self.assertTrue(fallback)
+
+    def test_mondrian_p_handles_failure_and_misaligned_inputs(self):
+        p, m_used, fallback = mondrian_conformal_p(
+            [0.1, 0.2], float("-inf"), [0, 0], 0
+        )
+        self.assertEqual((p, m_used, fallback), (1.0, 0, True))
+        with self.assertRaises(ValueError):
+            mondrian_conformal_p([0.1], 0.5, [0, 1], 0)
+
+    def test_screen_b_mondrian_path_reports_stratum(self):
+        actions = conformal._all_actions()
+        bundle = type("Bundle", (), {})()
+        bundle.cal_scores = np.zeros((4, len(actions)))
+        bundle.cal_maxima = np.array([0.0, 1.0, 2.0, 3.0])
+        bundle.cal_strata = np.array([0, 0, 1, 1])
+        bundle.stratum_edges = DEFAULT_LENGTH_EDGES
+        bundle.g_mu = np.zeros(len(actions))
+        bundle.g_sigma = np.ones(len(actions))
+        bundle.futility_thr = -10.0
+        bundle.m = 4
+        bundle.n_actions = len(actions)
+        bundle.action_index = {action: index for index, action in enumerate(actions)}
+        pre = {action: 0.0 for action in conformal.DEFAULT_ROUTE}
+        pre[conformal.DEFAULT_ROUTE[0]] = 3.0
+        result = conformal.screen_b(
+            "word " * 200, bundle, 0.7, pre=pre, mondrian=True, min_stratum=1
+        )
+        self.assertEqual(result["construction"], "Mondrian")
+        self.assertEqual(result["stratum"], 1)
+        self.assertEqual(result["m_stratum"], 2)
+        self.assertFalse(result["stratum_fallback"])
+        self.assertTrue(result["alert"])
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ Mathlib; this directory is the paper-project copy.
 | File | Contents |
 |---|---|
 | `Rank.lean` | Tie-tolerant rank lemma, exact p-value identity, freezing lemma, necessity example |
-| `Pathwise.lean` | Finite measurable path containment, outer-measure form, running maximum, weighted union bound, Construction A |
+| `Pathwise.lean` | Finite measurable path containment, outer-measure form, running maximum, weighted union bound, Construction A, data-dependent executed-subset containment |
 | `Main.lean` | `#print axioms` audit |
 | `lean-toolchain` | Pinned Lean toolchain |
 | `build.sh` | Build, provenance check, and audit gate |
@@ -29,9 +29,9 @@ Mathlib; this directory is the paper-project copy.
 
 | Item | Value |
 |---|---|
-| Lean toolchain | `leanprover/lean4:v4.34.0-rc2` |
-| SteinGate commit | `b0da94c811c671bd2ced564ef30f87ab7c808e40` |
-| Mathlib revision | `bbcd1968ee6950abe88b85dba6995da346c4b2a8` |
+| Lean toolchain | `leanprover/lean4:v4.36.0` |
+| SteinGate commit | `a80957bc2ee31fc4687393513dfc06767c8e2d6a` |
+| Mathlib revision | `fc4f59e577feb1a4956671bc04ac18aaaf8cd842` |
 
 `build.sh` reads `lean-toolchain` and `lake-manifest.json` from the SteinGate
 checkout, compares the toolchain, the SteinGate commit, and the Mathlib
@@ -64,7 +64,7 @@ audited declaration depend only on
 
 and fails if `sorryAx`, `Lean.trustCompiler`, `sorry`, `admit`,
 `native_decide`, or a new `axiom` declaration appears. It also asserts that at
-least thirteen audit lines were produced, so a deleted `#print axioms` is
+least fourteen audit lines were produced, so a deleted `#print axioms` is
 caught.
 
 ## What is checked

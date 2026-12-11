@@ -6,16 +6,24 @@ Detects predictable AI writing patterns from the stop-slop catalog
 business jargon, filler phrases, meta-commentary, binary contrasts,
 passive constructions, and em-dashes.
 
-Larger slop score = more suspicious. The detector is lexical only — it
+Larger slop score = more suspicious. The base detector is lexical only — it
 needs no generative model — and can join the conformal action family as a
-prefix-aggregated score.
+prefix-aggregated score. The Turnitout layer adds a separate, uncalibrated
+evidence stream for humanizer fingerprints and Unicode artifacts.
 """
 
 import re
 
+import turnitout_layer
+
 # Bump when the pattern catalog changes: cached calibration scores were
 # computed with an older map and must not be mixed with new scores.
 SLOP_VERSION = 3
+
+# The Turnitout layer is versioned separately. Its high-confidence stream is
+# registered as a separate conformal action, so changing its score map
+# requires recalibration even though SLOP_VERSION stays fixed.
+TURNITOUT_LAYER_VERSION = turnitout_layer.VERSION
 
 # (label, regex) — all matched case-insensitively with boundaries where
 # phrase anchors exist. Single-word patterns keep word boundaries.
@@ -268,7 +276,13 @@ def category_of(name):
 def scan(text):
     """Return marker counts, per-100-words density, example snippets, and
     the exact match spans (for inline highlighting). Hard patterns drive the
-    conformal score; soft patterns are reported as weak signals only."""
+    conformal score; soft patterns are reported as weak signals only.
+
+    The Turnitout layer (``turnitout`` in the result) adds a second,
+    independent evidence stream derived from the public Turnitout Humanizer
+    documentation. Its hard evidence is folded into ``combined_total`` for
+    display, and its high-confidence stream is registered as a separate
+    conformal action. The base ``per_word_marks`` score is unchanged."""
     words = text.split()
     n_words = max(1, len(words))
     hits = {}
@@ -290,11 +304,17 @@ def scan(text):
         if ms:
             soft[name] = len(ms)
             soft_examples[name] = text[max(0, ms[0].start() - 40):min(len(text), ms[0].start() + 80)].replace("\n", " ")
+    layer = turnitout_layer.scan(text, max_spans=250)
+    spans.extend(layer["spans"])
+    spans.sort(key=lambda s: (s["start"], s["end"]))
     total = sum(hits.values())
     soft_total = sum(soft.values())
+    combined_total = total + layer["hard_total"]
     return {
         "total": total,
         "density_per_100": round(100.0 * total / n_words, 2),
+        "combined_total": combined_total,
+        "combined_density_per_100": round(100.0 * combined_total / n_words, 2),
         "hits": hits,
         "examples": examples,
         "spans": spans,
@@ -302,6 +322,7 @@ def scan(text):
         "soft_density_per_100": round(100.0 * soft_total / n_words, 2),
         "soft_hits": soft,
         "soft_examples": soft_examples,
+        "turnitout": layer,
         "n_words": n_words,
     }
 
@@ -329,3 +350,11 @@ def per_word_marks(text):
                 if ws < e and we > s:
                     marks[j] += 1
     return marks
+
+
+def turnitout_marks(text):
+    """Per-word marks for the high-confidence Turnitout-layer evidence.
+
+    This is a separate, uncalibrated score stream. The registered ``slop``
+    action uses ``per_word_marks`` and is unchanged."""
+    return turnitout_layer.per_word_marks(text)

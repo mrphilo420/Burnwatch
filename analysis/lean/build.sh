@@ -18,9 +18,9 @@ BUILD_DIR="${BUILD_DIR:-$LEAN_DIR/.build}"
 
 # Reproducibility pins.  Keep in sync with analysis/lean/lean-toolchain and
 # analysis/lean/README.md.
-EXPECTED_TOOLCHAIN="leanprover/lean4:v4.34.0-rc2"
-EXPECTED_STEINGATE_REV="b0da94c811c671bd2ced564ef30f87ab7c808e40"
-EXPECTED_MATHLIB_REV="bbcd1968ee6950abe88b85dba6995da346c4b2a8"
+EXPECTED_TOOLCHAIN="leanprover/lean4:v4.36.0"
+EXPECTED_STEINGATE_REV="a80957bc2ee31fc4687393513dfc06767c8e2d6a"
+EXPECTED_MATHLIB_REV="fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 
 if [ ! -f "$STEINGATE_ROOT/lakefile.toml" ]; then
   echo "SteinGate project not found at: $STEINGATE_ROOT" >&2
@@ -123,6 +123,7 @@ check_axioms "SteinGate.AIDetector.rank_superuniform"
 check_axioms "SteinGate.AIDetector.pathwise_rank_superuniform"
 check_axioms "SteinGate.AIDetector.union_bound_weighted"
 check_axioms "SteinGate.AIDetector.constructionA_superuniform"
+check_axioms "SteinGate.AIDetector.constructionA_executed_superuniform"
 
 # Every audited declaration must use exactly the standard axioms.
 BAD_LINES="$(printf '%s' "$AUDIT_FLAT" \
@@ -136,8 +137,8 @@ fi
 
 AUDITED_COUNT="$(printf '%s' "$AUDIT_FLAT" \
   | grep -o "'SteinGate\.AIDetector\.[^']*' depends on axioms:" | wc -l | tr -d ' ')"
-if [ "$AUDITED_COUNT" -lt 13 ]; then
-  echo "FAIL: expected at least thirteen audits, found $AUDITED_COUNT" >&2
+if [ "$AUDITED_COUNT" -lt 14 ]; then
+  echo "FAIL: expected at least fourteen audits, found $AUDITED_COUNT" >&2
   FAIL=1
 fi
 

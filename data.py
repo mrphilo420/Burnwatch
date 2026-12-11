@@ -12,6 +12,7 @@ All corpora are downloaded once and cached locally as normalized JSONL.
 """
 
 import collections
+import io
 import json
 import os
 
@@ -19,8 +20,58 @@ import requests
 
 CORPORA = ["ccnews", "cnn", "pubmed"]
 RECOMMENDED = ["raid", "detectrl", "realdet"]
-ALL_CORPORA = CORPORA + RECOMMENDED
+LOADED_CANDIDATE_CORPORA = {"beemo", "hc3", "mage", "textsight2026"}
+ALL_CORPORA = CORPORA + RECOMMENDED + sorted(LOADED_CANDIDATE_CORPORA)
 RAW_CORPUS_NAMES = {"ccnews": "cc_news", "cnn": "cnn", "pubmed": "pubmed"}
+
+# Candidate corpora verified online (2026-12-10). The loaded set is in
+# ALL_CORPORA and has a binary human/AI loader; the remaining entries are
+# registry-only until their licenses and loaders are resolved.
+
+CANDIDATE_CORPORA = {
+    "beemo": {
+        "source": "https://huggingface.co/datasets/toloka/beemo",
+        "license": "MIT",
+        "size": "2,187 examples / ~14.7 MB",
+        "why": "expert-edited and LLM-edited machine text; practical editing robustness",
+    },
+    "hc3": {
+        "source": "https://huggingface.co/datasets/Hello-SimpleAI/HC3",
+        "license": "CC-BY-SA-4.0",
+        "size": "10K--100K",
+        "why": "human/ChatGPT comparison corpus; historical ChatGPT-era baseline",
+    },
+    "mage": {
+        "source": "https://huggingface.co/datasets/yaful/MAGE",
+        "license": "Apache-2.0",
+        "size": "100K--1M",
+        "why": "multi-domain, multi-generator testbed; scale and generator shift",
+    },
+    "textsight2026": {
+        "source": "https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026",
+        "license": "CC-BY-SA-4.0",
+        "size": "700 passages (644 human, 56 AI)",
+        "why": "frontier-model false-positive stress set; too small for power",
+    },
+    "autextification2023": {
+        "source": "https://huggingface.co/datasets/symanto/autextification2023",
+        "license": "CC-BY-NC-SA-4.0",
+        "size": "~163K instances; English and Spanish",
+        "why": "multilingual, five domains, six generators; noncommercial license",
+    },
+    "m4gt": {
+        "source": "https://github.com/mbzuai-nlp/M4GT-Bench",
+        "license": "not declared in the repository; request from authors",
+        "size": "multilingual, multi-domain, mixed human-machine",
+        "why": "strongest multilingual/mixed benchmark candidate; license must be resolved first",
+    },
+    "ai_text_detection_pile": {
+        "source": "https://huggingface.co/datasets/artem9k/ai-text-detection-pile",
+        "license": "MIT",
+        "size": "1M--10M",
+        "why": "large essay/long-form pile; GPT-2/GPT-3 era, noisy provenance; low priority",
+    },
+}
 AI_SOURCES = ["falcon7", "llama2_13"]
 HUMAN_MIN_WORDS = 100
 
@@ -40,6 +91,15 @@ BASE_URL = "https://raw.githubusercontent.com/ahans30/Binoculars/main/datasets/c
 REALDET_URL = "https://huggingface.co/datasets/koakuma/RealDet/resolve/main"
 RAID_ID = "liamdugan/raid"
 DETECTRL_X_ID = "WUJUNCHAO/DetectRL-X"
+BEEMO_URL = "https://huggingface.co/datasets/toloka/beemo/resolve/main/data/train-00000-of-00001.parquet"
+HC3_URL = "https://huggingface.co/datasets/Hello-SimpleAI/HC3/resolve/main/all.jsonl"
+MAGE_URL = "https://huggingface.co/datasets/yaful/MAGE/resolve/main/test.csv"
+TEXTSIGHT_AI_URL = "https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026/resolve/main/data/ai_generated_2026-09-29.jsonl"
+TEXTSIGHT_HUMAN_URLS = {
+    "wikipedia": "https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026/resolve/main/data/human_wikipedia_pre2022.jsonl",
+    "pmc": "https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026/resolve/main/data/human_pmc_ccby_nonanglophone.jsonl",
+    "literature": "https://huggingface.co/datasets/textsightai/ai-text-detection-benchmark-2026/resolve/main/data/human_literature_publicdomain.jsonl",
+}
 
 
 def cache_dir_for(root):
@@ -91,6 +151,64 @@ def get_pairs(corpus, source="falcon7", cache_dir="~/.cache"):
     return pairs
 
 
+def _candidate_path(corpus, kind, cache_dir):
+    return os.path.join(cache_dir_for(cache_dir), f"{corpus}-{kind}.jsonl")
+
+
+def _fetch_bytes(url, timeout=300):
+    print(f"[data] downloading {url}", flush=True)
+    r = requests.get(url, timeout=timeout)
+    r.raise_for_status()
+    return r.content
+
+
+def _candidate_docs(corpus, kind, cache_dir, progress=None):
+    """Human or AI documents for a verified candidate corpus.
+
+    Cached as JSONL after the first download. The loaders below map each
+    corpus's native fields to a binary human/AI view; edited or mixed subsets
+    remain separate corpora rather than being silently merged.
+    """
+    path = _candidate_path(corpus, kind, cache_dir)
+    if os.path.exists(path):
+        with open(path) as f:
+            return [json.loads(line)["text"] for line in f if line.strip()]
+
+    docs = []
+    if corpus == "beemo":
+        import pandas as pd
+        df = pd.read_parquet(io.BytesIO(_fetch_bytes(BEEMO_URL)))
+        col = "human_output" if kind == "human" else "model_output"
+        docs = [str(x) for x in df[col].dropna().tolist()]
+    elif corpus == "hc3":
+        rows = [json.loads(line) for line in _fetch_bytes(HC3_URL).decode("utf-8").splitlines() if line.strip()]
+        key = "human_answers" if kind == "human" else "chatgpt_answers"
+        docs = [str(a) for row in rows for a in (row.get(key) or [])]
+    elif corpus == "mage":
+        import pandas as pd
+        df = pd.read_csv(io.BytesIO(_fetch_bytes(MAGE_URL)))
+        # MAGE label 1 = human, 0 = machine.
+        want = 1 if kind == "human" else 0
+        docs = [str(x) for x in df[df["label"] == want]["text"].dropna().tolist()]
+    elif corpus == "textsight2026":
+        urls = [TEXTSIGHT_AI_URL] if kind == "ai" else list(TEXTSIGHT_HUMAN_URLS.values())
+        for url in urls:
+            for line in _fetch_bytes(url).decode("utf-8").splitlines():
+                if line.strip():
+                    rec = json.loads(line)
+                    if rec.get("text"):
+                        docs.append(str(rec["text"]))
+    else:
+        raise ValueError(f"no loader for candidate corpus {corpus!r}")
+
+    docs = list(dict.fromkeys(docs))
+    with open(path, "w") as f:
+        for text in docs:
+            f.write(json.dumps({"text": text}) + "\n")
+    print(f"[data] cached {len(docs)} {corpus}/{kind} documents", flush=True)
+    return docs
+
+
 def get_human_docs(corpus, source="falcon7", cache_dir="~/.cache", progress=None, need=None):
     """Human-written documents of a corpus (used for calibration).
 
@@ -101,7 +219,9 @@ def get_human_docs(corpus, source="falcon7", cache_dir="~/.cache", progress=None
     supplement already on disk is always included, so later calls with a
     smaller ``need`` (or none) keep the same pool.
     """
-    if corpus in RECOMMENDED:
+    if corpus in LOADED_CANDIDATE_CORPORA:
+        docs = _candidate_docs(corpus, "human", cache_dir, progress)
+    elif corpus in RECOMMENDED:
         docs = _recommended_docs(corpus, "human", cache_dir, progress)
     elif corpus in CORPORA:
         docs = _binoc_human_docs(corpus, cache_dir, progress)
@@ -212,7 +332,9 @@ def _eligible(docs):
 
 def get_ai_docs(corpus, source="falcon7", cache_dir="~/.cache", progress=None):
     """AI-generated documents of a corpus (used for evaluation)."""
-    if corpus in RECOMMENDED:
+    if corpus in LOADED_CANDIDATE_CORPORA:
+        docs = _candidate_docs(corpus, "ai", cache_dir, progress)
+    elif corpus in RECOMMENDED:
         docs = _recommended_docs(corpus, "ai", cache_dir, progress)
     else:
         pairs = get_pairs(corpus, source, cache_dir)

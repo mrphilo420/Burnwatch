@@ -59,6 +59,17 @@ def max_equal_actions(m, alpha, n_actions):
     return max(0, min(n_actions, int(math.floor(alpha * (m + 1)))))
 
 
+def wilson_interval(successes, n, z=1.959963984540054):
+    """Two-sided Wilson score interval for a binomial proportion."""
+    if n <= 0:
+        return (0.0, 1.0)
+    p = successes / n
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
 def paired_difference_ci(a_alerts, b_alerts):
     """Matched-document paired power/FPR difference with a one-sided 95%
     lower bound from the paired Wald interval."""
@@ -99,3 +110,68 @@ def reference_uniformity_size(eps=0.01, eta=0.05):
     if not 0 < eps < 1 or not 0 < eta < 1:
         raise ValueError("eps and eta must be in (0, 1)")
     return math.ceil(math.log(2.0 / eta) / (2.0 * eps * eps))
+
+
+# ---------------------------------------------------------------------------
+# Mondrian / group-conditional conformal calibration
+# ---------------------------------------------------------------------------
+
+DEFAULT_LENGTH_EDGES = (128, 512)
+
+
+def length_stratum(text, edges=DEFAULT_LENGTH_EDGES):
+    """Word-count stratum used by the opt-in Mondrian calibration.
+
+    Strata are ``<= edges[0]``, ``(edges[0], edges[1]]``, and
+    ``> edges[1]``.  A stratum label must be fixed from the document before
+    scoring; using the detector score itself would invalidate the split.
+    """
+    edges = tuple(int(edge) for edge in edges)
+    if any(left >= right for left, right in zip(edges, edges[1:])):
+        raise ValueError("stratum edges must be strictly increasing")
+    words = len(str(text).split())
+    for index, edge in enumerate(edges):
+        if words <= edge:
+            return index
+    return len(edges)
+
+
+def mondrian_conformal_p(
+    cal_scores,
+    test_score,
+    cal_strata,
+    test_stratum,
+    *,
+    min_stratum=1,
+):
+    """Conservative upper-tail conformal p-value within a stratum.
+
+    Implements the score-group form of Mondrian conformal calibration:
+    ``p = (1 + #{calibration scores in the test stratum >= test_score}) /
+    (m_stratum + 1)``.  If the stratum has fewer than ``min_stratum``
+    calibration scores, the calculation falls back to the pooled calibration
+    set and reports that fallback, rather than emitting an uninformative
+    ``1/(m_stratum + 1)`` grid.
+
+    Returns ``(p, m_used, fallback)``.  The p-value is conservative under the
+    usual exchangeability assumption within the stratum (the Mondrian
+    coverage theorem in PaperLib); the fallback is a pooled marginal
+    statement, not a group-conditional one.
+    """
+    scores = list(cal_scores)
+    strata = list(cal_strata)
+    if len(scores) != len(strata):
+        raise ValueError("calibration scores and strata must align")
+    if min_stratum < 1:
+        raise ValueError("min_stratum must be at least one")
+    if not math.isfinite(float(test_score)):
+        return 1.0, 0, True
+
+    subset = [score for score, group in zip(scores, strata) if group == test_stratum]
+    fallback = len(subset) < int(min_stratum)
+    if fallback:
+        subset = scores
+    if not subset:
+        return 1.0, 0, True
+    hits = sum(1 for score in subset if score >= test_score)
+    return (1.0 + hits) / (len(subset) + 1.0), len(subset), fallback

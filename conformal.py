@@ -53,19 +53,21 @@ from burnwatch.domain.stats import (
     resolution_a, resolution_b, harmonic, simes_level, simes_threshold,
     resolution_simes, simes_first_viable_step, max_equal_actions,
     paired_difference_ci, audit_zero_events, reference_tail_size,
-    reference_uniformity_size,
+    reference_uniformity_size, length_stratum, mondrian_conformal_p, wilson_interval,
+    DEFAULT_LENGTH_EDGES,
 )
 
 # ---------------------------------------------------------------------------
 # configuration defaults
 # ---------------------------------------------------------------------------
 
-DETECTORS = ["ll", "rank", "logrank", "slop"]      # larger score = more suspicious
+DETECTORS = ["ll", "rank", "logrank", "slop", "turnitout"]   # larger score = more suspicious
 BUDGETS = [128, 256, 512, 1024]                    # token budgets b_k (deck route)
 MIN_TOKENS = 32                                    # below this a document "fails"
 BENCHMARK_HEADROOM = 1000                          # held-out docs requested past m + n_dev
 DEFAULT_ROUTE = [                                  # development-fixed route for B (deck: 128→256→512→1024)
-    ("ll", 128), ("ll", 256), ("rank", 512), ("logrank", 1024), ("slop", 1024),
+    ("ll", 128), ("ll", 256), ("rank", 512), ("logrank", 1024),
+    ("slop", 1024), ("turnitout", 1024),
 ]
 FUTILITY_QUANTILE = 0.05                            # futility threshold quantile (dev maxima)
 
@@ -76,6 +78,10 @@ BINO_COMPATIBLE = {"gpt2", "gpt2-large"}   # scorers sharing the performer's voc
 CORPUS = "imdb"                   # calibration corpus: imdb | ccnews | cnn | pubmed | binoc-all
 USE_BINOCULARS = False            # add the contrasting-model detector to the family
 USE_FASTDETECT = False            # add Fast-DetectGPT conditional discrepancy to A
+USE_SPARSE_A = False              # opt-in focused A: one action at weight 1
+DEFAULT_A_ACTION = ("ll", 1024)   # fixed comparator action for the sparse plan
+SPARSE_A_WEIGHTS = {("ll", 1024): 0.6, ("logrank", 1024): 0.4}
+SPARSE_A2_WEIGHTS = {("ll", 1024): 0.7, ("rank", 1024): 0.3}
 FAST_COMPATIBLE = {"gpt2"}        # current adapter uses GPT-2/GPT-2-medium token parity
 FAST_SCORING_MODEL = "gpt2-medium"
 CACHE_DIR = os.path.expanduser("~/.cache")
@@ -127,7 +133,8 @@ def count_tokens(text):
     """Actual tokenizer token count; falls back to words if the model cannot load."""
     try:
         _model_local, tok = load_model()
-        return len(tok(text, add_special_tokens=False)["input_ids"])
+        return len(tok(text, add_special_tokens=False, truncation=True,
+                       max_length=max(BUDGETS))["input_ids"])
     except Exception:
         return len(text.split())
 
@@ -208,6 +215,11 @@ def per_token_scores(text):
         out["binoculars"] = (perf_ll + ce).detach().cpu().numpy()
     if "slop" in active_detectors():
         out["slop"] = np.asarray(slop.per_word_marks(text), dtype=float)
+    if "turnitout" in active_detectors():
+        # Separate, uncalibrated evidence stream: high-confidence Turnitout
+        # layer marks (AI triggers, rare phrases, Unicode artifacts). Word-
+        # aligned like the slop stream; prefix aggregation treats it the same.
+        out["turnitout"] = np.asarray(slop.turnitout_marks(text), dtype=float)
     return {k: v for k, v in out.items() if k in active_detectors()}
 
 
@@ -314,6 +326,7 @@ def config_dict():
         "route": DEFAULT_ROUTE,
         "min_tokens": MIN_TOKENS,
         "slop_version": slop.SLOP_VERSION,
+        "turnitout_layer_version": slop.TURNITOUT_LAYER_VERSION,
         "std_version": 2,
         "performer": PERFORMER_MODEL if USE_BINOCULARS else None,
         "fastdetect": USE_FASTDETECT,
@@ -529,10 +542,15 @@ def route_max_share(g_values, maxima, n_exec, attested):
     return share
 
 
-def build_calibration(m, n_dev, progress=None):
+def build_calibration(m, n_dev, progress=None, mondrian=False):
     """Fetch human documents, split dev/calibration, fix g_a from dev,
     fix futility threshold from dev complete maxima, compute calibration
-    scores and complete-path maxima. Returns a CalibrationBundle."""
+    scores and complete-path maxima. Returns a CalibrationBundle.
+
+    With ``mondrian=True`` the bundle also stores a word-count stratum for
+    each calibration document, enabling the opt-in group-conditional path in
+    ``screen_b(..., mondrian=True)``.  The default remains pooled.
+    """
     n_total = m + n_dev
     docs = fetch_human_docs(n_total, CORPUS, progress=progress)
     if len(docs) < n_total:
@@ -542,6 +560,13 @@ def build_calibration(m, n_dev, progress=None):
     dev_scores = score_docs(dev_docs, progress)
     print(f"[conformal] scoring {m} calibration documents...", file=sys.stderr, flush=True)
     cal_scores = score_docs(cal_docs, progress)
+    cal_strata = None
+    stratum_edges = None
+    if mondrian:
+        stratum_edges = DEFAULT_LENGTH_EDGES
+        cal_strata = np.asarray(
+            [length_stratum(doc, stratum_edges) for doc in cal_docs], dtype=int
+        )
 
     g_mu, g_sigma = standardize_g(dev_scores)
     action_index = {a: i for i, a in enumerate(_all_actions())}
@@ -571,14 +596,15 @@ def build_calibration(m, n_dev, progress=None):
         g_mu=g_mu, g_sigma=g_sigma, futility_thr=futility_thr,
         n_dev=n_dev, m=m, corpus=CORPUS,
         max_share=max_share, empty_route_rate=empty_route_rate,
-        failure_rate=failure_rate)
+        failure_rate=failure_rate, cal_strata=cal_strata,
+        stratum_edges=stratum_edges)
     return bundle
 
 
 class CalibrationBundle:
     def __init__(self, cal_scores, cal_maxima, g_mu, g_sigma, futility_thr, n_dev, m,
                  corpus=None, max_share=None, empty_route_rate=None, failure_rate=None,
-                 manifest=None):
+                 manifest=None, cal_strata=None, stratum_edges=None):
         self.cal_scores = cal_scores          # (m, nA)
         self.cal_maxima = cal_maxima          # (m,)
         self.g_mu = g_mu                      # (nA,)
@@ -587,6 +613,11 @@ class CalibrationBundle:
         self.n_dev = n_dev
         self.m = m
         self.corpus = corpus                  # human calibration population
+        self.cal_strata = None if cal_strata is None else np.asarray(cal_strata, dtype=int)
+        if self.cal_strata is not None and self.cal_strata.shape != (m,):
+            raise ValueError("cal_strata must align with the calibration rows")
+        self.stratum_edges = (tuple(int(edge) for edge in stratum_edges)
+                              if stratum_edges is not None else None)
         # calibration diagnostics (None on legacy caches that predate them)
         self.max_share = None if max_share is None else np.asarray(max_share, dtype=float)
         self.empty_route_rate = (None if empty_route_rate is None
@@ -616,6 +647,10 @@ class CalibrationBundle:
                    for (det, b), v in zip(DEFAULT_ROUTE, self.max_share)}
                   if self.max_share is not None else {})
         top = max(shares.items(), key=lambda kv: kv[1]) if shares else (None, None)
+        strata = None
+        if self.cal_strata is not None:
+            values, counts = np.unique(self.cal_strata, return_counts=True)
+            strata = {str(int(value)): int(count) for value, count in zip(values, counts)}
         return {
             "m": self.m,
             "route": [f"{det}@{b}" for det, b in DEFAULT_ROUTE],
@@ -625,6 +660,8 @@ class CalibrationBundle:
                               if shares else None),
             "empty_route_rate": self.empty_route_rate,
             "failure_rate": self.failure_rate,
+            "strata": strata,
+            "stratum_edges": list(self.stratum_edges) if self.stratum_edges else None,
         }
 
     def selfcheck(self):
@@ -648,6 +685,13 @@ class CalibrationBundle:
             return False
         if self.manifest.get("fingerprint") != config_fingerprint():
             return False
+        manifest_edges = self.manifest.get("stratum_edges")
+        if self.cal_strata is None:
+            if manifest_edges:
+                return False
+        elif (self.stratum_edges is None
+              or list(self.stratum_edges) != list(manifest_edges or [])):
+            return False
         return self.selfcheck()
 
     def write_manifest(self, path, config=None):
@@ -662,6 +706,8 @@ class CalibrationBundle:
             "n_dev": int(self.n_dev),
             "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "npz_sha256": _sha256_file(path),
+            "stratum_edges": (list(self.stratum_edges)
+                              if self.stratum_edges is not None else None),
         }
         tmp_json = path + ".json.tmp"
         with open(tmp_json, "w") as f:
@@ -681,6 +727,10 @@ class CalibrationBundle:
                                        else self.empty_route_rate]),
             failure_rate=np.array([-1.0 if self.failure_rate is None
                                    else self.failure_rate]),
+            cal_strata=(np.asarray(self.cal_strata, dtype=int)
+                        if self.cal_strata is not None else np.array([], dtype=int)),
+            stratum_edges=(np.asarray(self.stratum_edges, dtype=int)
+                           if self.stratum_edges is not None else np.array([], dtype=int)),
         )
         config = config_dict()
         manifest = {
@@ -692,6 +742,8 @@ class CalibrationBundle:
             "n_dev": int(self.n_dev),
             "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "npz_sha256": _sha256_file(path),
+            "stratum_edges": (list(self.stratum_edges)
+                              if self.stratum_edges is not None else None),
         }
         tmp_json = path + ".json.tmp"
         with open(tmp_json, "w") as f:
@@ -728,6 +780,14 @@ class CalibrationBundle:
         failure_rate = _opt_scalar("failure_rate")
         cal_maxima = d["cal_maxima"]
         cal_scores = d["cal_scores"]
+        cal_strata = None
+        if "cal_strata" in d.files and d["cal_strata"].size:
+            cal_strata = d["cal_strata"]
+        stratum_edges = None
+        if "stratum_edges" in d.files and d["stratum_edges"].size:
+            stratum_edges = tuple(int(edge) for edge in d["stratum_edges"])
+        elif manifest and manifest.get("stratum_edges"):
+            stratum_edges = tuple(int(edge) for edge in manifest["stratum_edges"])
         if empty_route_rate is None:
             empty_route_rate = float(np.mean(np.isneginf(cal_maxima)))
         if failure_rate is None:
@@ -738,7 +798,158 @@ class CalibrationBundle:
             futility_thr=float(d["futility_thr"][0]),
             n_dev=int(d["n_dev"][0]), m=int(d["m"][0]), corpus=corpus,
             max_share=max_share, empty_route_rate=empty_route_rate,
-            failure_rate=failure_rate, manifest=manifest)
+            failure_rate=failure_rate, manifest=manifest,
+            cal_strata=cal_strata, stratum_edges=stratum_edges)
+
+
+def prefix_doc_scores(docs, marks_fn):
+    """Prefix-aggregate a word-aligned mark function over documents.
+
+    Returns an (n_docs, len(BUDGETS)) array with the same failure convention
+    as ``prefix_scores``. Used by the migration path to add the lexical
+    turnitout columns without re-running the model."""
+    out = np.full((len(docs), len(BUDGETS)), -np.inf)
+    for i, doc in enumerate(docs):
+        n = len(doc.split())
+        if n < MIN_TOKENS:
+            continue
+        marks = np.asarray(marks_fn(doc), dtype=float)
+        k = min(n - 1, len(marks))
+        if k <= 0:
+            continue
+        cs = np.cumsum(marks[:k])
+        for j, b in enumerate(BUDGETS):
+            take = min(b, k)
+            out[i, j] = float(cs[take - 1] / take)
+    return out
+
+
+def slop_doc_scores(docs):
+    return prefix_doc_scores(docs, slop.per_word_marks)
+
+
+def turnitout_doc_scores(docs):
+    return prefix_doc_scores(docs, slop.turnitout_marks)
+
+
+def upgrade_bundle_for_turnitout(path, old, progress=None):
+    """Add the turnitout actions to an existing compatible bundle.
+
+    The expensive part of a rebuild is the model forward pass over m
+    calibration documents. The old bundle already stores those scores for
+    every pre-turnitout action, so the upgrade re-scores only the n_dev
+    development documents (to fix the new standardisation and futility
+    threshold) and computes the lexical turnitout columns for all documents.
+
+    Returns the new bundle (and rewrites *path*) or ``None`` when the old
+    bundle is not a safe upgrade source. The caller falls back to a full
+    rebuild on ``None``.
+    """
+    if not old.manifest or old.manifest.get("schema_version") != 2:
+        return None
+    cfg = old.manifest.get("config") or {}
+    old_detectors = [d for d in active_detectors() if d != "turnitout"]
+    expected_route = [[d, b] for d, b in DEFAULT_ROUTE if d != "turnitout"]
+    if cfg.get("detectors") != old_detectors or cfg.get("route") != expected_route:
+        return None
+    current = dict(config_dict())
+    for key in ("detectors", "route"):
+        current.pop(key, None)
+    for key, value in current.items():
+        # Caches written before the action existed have no layer version; it
+        # is safe to add during the upgrade.
+        if key == "turnitout_layer_version" and key not in cfg:
+            continue
+        if cfg.get(key) != value:
+            return None
+
+    total = old.m + old.n_dev
+    docs = fetch_human_docs(total, CORPUS, progress=progress)
+    if len(docs) < total:
+        return None
+    dev_docs, cal_docs = docs[:old.n_dev], docs[old.n_dev:total]
+
+    # Confirm the calibration documents by comparing the support of the
+    # deterministic slop columns with the stored table. The counts can differ
+    # when the slop lexicon changed after the cache was built; the nonzero
+    # document positions should not, because the corpus order is deterministic.
+    old_actions = [(d, b) for d in old_detectors for b in BUDGETS]
+    new_actions = _all_actions()
+    old_index = {a: i for i, a in enumerate(old_actions)}
+    new_index = {a: i for i, a in enumerate(new_actions)}
+    cal_slop = slop_doc_scores(cal_docs)
+    for j, b in enumerate(BUDGETS):
+        old_col = old.cal_scores[:, old_index[("slop", b)]]
+        new_col = cal_slop[:, j]
+        old_support = set(np.nonzero(old_col)[0].tolist())
+        new_support = set(np.nonzero(new_col)[0].tolist())
+        if old_support or new_support:
+            overlap = len(old_support & new_support) / max(1, len(old_support | new_support))
+            if overlap < 0.5:
+                print("[conformal] turnitout upgrade: stored slop columns do not "
+                      "match the cached corpus; falling back to a full rebuild",
+                      file=sys.stderr, flush=True)
+                return None
+
+    # Old development scores are not stored: re-score n_dev documents with
+    # the old detector set, then append the lexical turnitout columns.
+    saved_detectors = list(DETECTORS)
+    try:
+        DETECTORS[:] = [d for d in saved_detectors if d != "turnitout"]
+        dev_old = score_docs(dev_docs, progress=progress)
+    finally:
+        DETECTORS[:] = saved_detectors
+    dev_tt = turnitout_doc_scores(dev_docs)
+    cal_tt = turnitout_doc_scores(cal_docs)
+
+    def assemble(old_scores, tt_scores, slop_scores=None):
+        out = np.full((len(old_scores), len(new_actions)), -np.inf)
+        for action, old_col in old_index.items():
+            if slop_scores is not None and action[0] == "slop":
+                out[:, new_index[action]] = slop_scores[:, BUDGETS.index(action[1])]
+            else:
+                out[:, new_index[action]] = old_scores[:, old_col]
+        for j, b in enumerate(BUDGETS):
+            out[:, new_index[("turnitout", b)]] = tt_scores[:, j]
+        return out
+
+    dev_scores = assemble(dev_old, dev_tt)
+    cal_scores = assemble(old.cal_scores, cal_tt, slop_scores=cal_slop)
+    g_mu, g_sigma = standardize_g(dev_scores)
+
+    running = np.full(len(dev_docs), -np.inf)
+    for det, b in DEFAULT_ROUTE:
+        col = new_index[(det, b)]
+        running = np.maximum(running, (dev_scores[:, col] - g_mu[col]) / g_sigma[col])
+    futility_thr = float(np.quantile(running, FUTILITY_QUANTILE))
+
+    cal_maxima, cal_g, cal_n_exec, cal_attested = _route_replay(
+        cal_scores, DEFAULT_ROUTE, g_mu, g_sigma, futility_thr, new_index)
+    max_share = route_max_share(cal_g, cal_maxima, cal_n_exec, cal_attested)
+    empty_route_rate = float(np.mean(np.isneginf(cal_maxima))) if len(cal_maxima) else 0.0
+    failure_rate = float(np.mean(np.isneginf(cal_scores))) if cal_scores.size else 0.0
+
+    new_bundle = CalibrationBundle(
+        cal_scores=cal_scores, cal_maxima=cal_maxima,
+        g_mu=g_mu, g_sigma=g_sigma, futility_thr=futility_thr,
+        n_dev=old.n_dev, m=old.m, corpus=old.corpus or CORPUS,
+        max_share=max_share, empty_route_rate=empty_route_rate,
+        failure_rate=failure_rate, cal_strata=old.cal_strata,
+        stratum_edges=old.stratum_edges)
+    if not new_bundle.selfcheck():
+        print("[conformal] turnitout upgrade: self-check failed; falling back "
+              "to a full rebuild", file=sys.stderr, flush=True)
+        return None
+
+    backup = path + ".pre-turnitout"
+    if not os.path.exists(backup + ".npz"):
+        os.replace(path, backup + ".npz")
+        if os.path.exists(path + ".json"):
+            os.replace(path + ".json", backup + ".json")
+    new_bundle.save(path)
+    print(f"[conformal] upgraded {path} with the turnitout actions", file=sys.stderr, flush=True)
+    # Reload so the returned object carries the written manifest and checksum.
+    return CalibrationBundle.load(path)
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +972,7 @@ class CalibrationBundle:
 
 
 
-def default_a_weights(m, alpha, actions=None):
+def default_a_weights(m, alpha, actions=None, sparse=False):
     """Resolution-aware default error allocations for Construction A.
 
     Equal weights over the full registered family are often infeasible: with
@@ -780,6 +991,10 @@ def default_a_weights(m, alpha, actions=None):
     n = len(actions)
     if n == 0:
         return {}
+    if sparse and DEFAULT_A_ACTION in actions:
+        # One development-frozen action at full weight. The exact rank cutoff
+        # is floor(alpha*(m+1)), not the equal-weight floor(alpha*(m+1)/k).
+        return {a: (1.0 if a == DEFAULT_A_ACTION else 0.0) for a in actions}
     k = max_equal_actions(m, alpha, n)
     if k <= 0:
         # Even a single full-weight action cannot reject (need m >= ceil(1/a)-1).
@@ -795,10 +1010,18 @@ def default_a_weights(m, alpha, actions=None):
     return {a: (w if a in active else 0.0) for a in actions}
 
 
-def a_weight_plan(m, alpha, n_actions=None):
+def a_weight_plan(m, alpha, n_actions=None, sparse=None):
     """Describe Construction A's default allocation for UI/counts/report."""
+    if sparse is None:
+        sparse = USE_SPARSE_A
     if n_actions is None:
         n_actions = len(active_detectors()) * len(BUDGETS)
+    if sparse:
+        return {"n_registered": n_actions, "n_active": 1, "w": 1.0,
+                "m_required": resolution_a(m, alpha, 1.0),
+                "resolution_ok": m >= resolution_a(m, alpha, 1.0),
+                "feasible": True, "sparse": True,
+                "action": DEFAULT_A_ACTION}
     k = max_equal_actions(m, alpha, n_actions)
     if k <= 0:
         # No positive equal weight is feasible (need m >= ceil(1/alpha)-1 for
@@ -810,7 +1033,7 @@ def a_weight_plan(m, alpha, n_actions=None):
     m_req = resolution_a(m, alpha, w)
     return {"n_registered": n_actions, "n_active": k, "w": w,
             "m_required": m_req, "resolution_ok": m >= m_req,
-            "feasible": True}
+            "feasible": True, "sparse": False}
 
 
 
@@ -841,7 +1064,7 @@ def table2_requirements(k_actions, alphas=(0.05, 0.01, 0.001), gamma=0.05,
     }
 
 
-def resolution_table(m):
+def resolution_table(m, sparse=None):
     """Rank-grid data requirements given current m: Construction A
     (resolution-aware active subset), Construction B (one path rank), the
     Simes refinement at alpha/H_K, plus the Table 2 reference-set and
@@ -849,7 +1072,7 @@ def resolution_table(m):
     nA = len(active_detectors()) * len(BUDGETS)
     rows = []
     for alpha in (0.05, 0.01, 0.001):
-        plan = a_weight_plan(m, alpha, nA)
+        plan = a_weight_plan(m, alpha, nA, sparse=sparse)
         rb = resolution_b(m, alpha)
         rs = resolution_simes(alpha, nA, corrected=True)
         rsu = resolution_simes(alpha, nA, corrected=False)
@@ -889,7 +1112,7 @@ def validity_gate(text):
 def _unprocessable_result(construction, alpha, bundle, n_tokens, reason):
     """Result for a document that never reached scoring: no conformal evidence
     exists, so nothing may alert and nothing may acquit."""
-    if construction == "B":
+    if construction in ("B", "B_full"):
         m_req = resolution_b(bundle.m, alpha)
         extra = {"route_length": len(DEFAULT_ROUTE), "stopped_futility": False,
                  "attested_at": None, "attested_executed": False,
@@ -923,7 +1146,8 @@ def _unprocessable_result(construction, alpha, bundle, n_tokens, reason):
     }
 
 
-def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens=None):
+def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens=None,
+             sparse=None):
     """Construction A: registered family, union bound.
 
     Default allocations are resolution-aware (``default_a_weights``): the
@@ -942,7 +1166,7 @@ def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens
     if actions is None:
         actions = _all_actions()
     if weights is None:
-        eff_w = default_a_weights(bundle.m, alpha, actions)
+        eff_w = default_a_weights(bundle.m, alpha, actions, sparse=sparse)
     else:
         if sum(weights.values()) > 1.0 + 1e-9:
             raise ValueError("action weights must sum to <= 1")
@@ -998,6 +1222,10 @@ def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens
     if not math.isfinite(m_req):
         m_req = resolution_b(bundle.m, alpha)
     active_w = min(positive) if positive else 0.0
+    tokens_full = min(max(BUDGETS), n_tok)
+    tokens_inspected = min(steps[-1]["budget"], n_tok) if steps else 0
+    saved_pct = (round(100 * (1 - tokens_inspected / tokens_full))
+                 if tokens_full else 0)
     return {
         "construction": "A",
         "alpha": alpha,
@@ -1006,9 +1234,10 @@ def screen_a(text, bundle, alpha, actions=None, pre=None, weights=None, n_tokens
         "resolution_ok": bundle.m >= m_req,
         "alert": alert,
         "steps": steps,
-        "tokens_inspected": min(max(BUDGETS), n_tok),
-        "tokens_full": min(max(BUDGETS), n_tok),
-        "tokens_saved_pct": 0,
+        "tokens_inspected": tokens_inspected,
+        "tokens_full": tokens_full,
+        "tokens_saved_pct": saved_pct,
+        "cost_basis": "tokens",
         "actions_executed": len(steps),
         "n_actions": bundle.n_actions,
         "n_active": len(positive),
@@ -1044,19 +1273,37 @@ def _complete_path_trace(pre, bundle):
     return trace, complete_max, attested_at
 
 
-def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
+def screen_b(text, bundle, alpha, pre=None, n_tokens=None, mondrian=False,
+             min_stratum=20):
     """Construction B: complete-path calibration, early stopping along route.
 
     Also reports the attestation step tau* (diagnostic only: it needs the
-    complete route, which the decision itself never waits for)."""
+    complete route, which the decision itself never waits for).
+
+    With ``mondrian=True`` the path p-value uses only calibration documents in
+    the test document's word-count stratum, with a pooled fallback when the
+    stratum has fewer than ``min_stratum`` calibration documents.  This is an
+    opt-in group-conditional path; the default remains pooled Construction B.
+    """
     n_tok = n_tokens if n_tokens is not None else len(text.split())
     ok, reason = validity_gate(text)
+    construction = "Mondrian" if mondrian else "B"
     if not ok:
-        return _unprocessable_result("B", alpha, bundle, n_tok, reason)
+        return _unprocessable_result(construction, alpha, bundle, n_tok, reason)
+    if mondrian and bundle.cal_strata is None:
+        raise ValueError("Mondrian screening requires a bundle built with mondrian=True")
     if pre is None:
         pre = action_scores_for(text)
     cal = bundle.cal_scores
     cal_max = bundle.cal_maxima
+    stratum = None
+    m_effective = bundle.m
+    if mondrian:
+        edges = bundle.stratum_edges or DEFAULT_LENGTH_EDGES
+        stratum = length_stratum(text, edges)
+        stratum_count = int(np.sum(bundle.cal_strata == stratum))
+        if stratum_count >= min_stratum:
+            m_effective = stratum_count
 
     running = -np.inf
     steps = []
@@ -1070,9 +1317,16 @@ def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
             col = bundle.action_index[(det, b)]
             g = (s - bundle.g_mu[col]) / bundle.g_sigma[col]
         running = max(running, g)
-        p = 1.0 if np.isneginf(running) else conformal_p(cal_max, running)
+        if np.isneginf(running):
+            p, m_used, fallback = 1.0, 0, False
+        elif mondrian:
+            p, m_used, fallback = mondrian_conformal_p(
+                cal_max, running, bundle.cal_strata, stratum,
+                min_stratum=min_stratum)
+        else:
+            p, m_used, fallback = conformal_p(cal_max, running), None, None
         hit = p <= alpha
-        steps.append({
+        step = {
             "t": t,
             "detector": det,
             "budget": b,
@@ -1081,7 +1335,11 @@ def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
             "p": p,
             "threshold": alpha,
             "alert": bool(hit),
-        })
+        }
+        if mondrian:
+            step["m_stratum"] = m_used
+            step["stratum_fallback"] = bool(fallback)
+        steps.append(step)
         if hit:
             alert = True
             break
@@ -1092,12 +1350,13 @@ def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
     attested_executed = attested_at is not None and attested_at <= len(steps)
     for step in steps:
         step["attested"] = attested_at is not None and step["t"] == attested_at
-    return {
-        "construction": "B",
+    result = {
+        "construction": construction,
         "alpha": alpha,
         "m": bundle.m,
-        "m_required": resolution_b(bundle.m, alpha),
-        "resolution_ok": bundle.m >= resolution_b(bundle.m, alpha),
+        "m_effective": int(m_effective),
+        "m_required": resolution_b(m_effective, alpha),
+        "resolution_ok": m_effective >= resolution_b(m_effective, alpha),
         "alert": alert,
         "stopped_futility": stopped_futility,
         "attested_at": attested_at,
@@ -1109,6 +1368,82 @@ def screen_b(text, bundle, alpha, pre=None, n_tokens=None):
         "tokens_saved_pct": round(100 * (1 - min(steps[-1]["budget"], n_tok) / max(1, min(max(BUDGETS), n_tok)))),
         "actions_executed": len(steps),
         "route_length": len(DEFAULT_ROUTE),
+        "n_actions": bundle.n_actions,
+    }
+    if mondrian:
+        result["stratum"] = stratum
+        result["stratum_edges"] = list(bundle.stratum_edges or DEFAULT_LENGTH_EDGES)
+        result["m_stratum"] = (steps[-1]["m_stratum"] if steps else 0)
+        result["stratum_fallback"] = any(step["stratum_fallback"] for step in steps)
+    return result
+
+
+def screen_b_full(text, bundle, alpha, pre=None, n_tokens=None):
+    """Construction B with a full-family terminal statistic.
+
+    The deployed route is the development-fixed `DEFAULT_ROUTE`. The terminal
+    statistic is the maximum standardized score over *all* registered actions,
+    calibrated on the same complete-path maxima. Since the running route max is
+    pointwise <= that terminal max, the containment argument still protects
+    early stopping. This includes `ll@1024` and every other registered action
+    in the reference, at the cost of a higher calibration maximum.
+    """
+    n_tok = n_tokens if n_tokens is not None else len(text.split())
+    ok, reason = validity_gate(text)
+    if not ok:
+        return _unprocessable_result("B_full", alpha, bundle, n_tok, reason)
+    if pre is None:
+        pre = action_scores_for(text)
+    cal = bundle.cal_scores
+    mu, sd = bundle.g_mu, bundle.g_sigma
+    safe_sd = np.where(np.isfinite(sd) & (sd > 0), sd, 1.0)
+    g_cal = (cal - mu) / safe_sd
+    cal_full = np.max(g_cal, axis=1)
+    cal_full = np.where(np.isfinite(cal_full), cal_full, -np.inf)
+
+    running = -np.inf
+    steps = []
+    alert = False
+    stopped_futility = False
+    for t, (det, b) in enumerate(DEFAULT_ROUTE, 1):
+        s = pre[(det, b)]
+        g = -np.inf if np.isneginf(s) else (s - mu[bundle.action_index[(det, b)]]) / safe_sd[bundle.action_index[(det, b)]]
+        running = max(running, g)
+        p = 1.0 if np.isneginf(running) else conformal_p(cal_full, running)
+        hit = p <= alpha
+        steps.append({
+            "t": t, "detector": det, "budget": b,
+            "score": None if np.isneginf(s) else float(s),
+            "partial_max": None if np.isneginf(running) else float(running),
+            "p": p, "threshold": alpha, "alert": bool(hit),
+        })
+        if hit:
+            alert = True
+            break
+        if running < bundle.futility_thr:
+            stopped_futility = True
+            break
+    full_vals = []
+    for det, b in _all_actions():
+        s = pre[(det, b)]
+        if np.isneginf(s):
+            continue
+        idx = bundle.action_index[(det, b)]
+        full_vals.append((s - mu[idx]) / safe_sd[idx])
+    complete_max = max(full_vals) if full_vals else -np.inf
+    tokens_full = min(max(BUDGETS), n_tok)
+    tokens_inspected = min(steps[-1]["budget"], n_tok) if steps else 0
+    return {
+        "construction": "B_full", "alpha": alpha, "m": bundle.m,
+        "m_required": resolution_b(bundle.m, alpha),
+        "resolution_ok": bundle.m >= resolution_b(bundle.m, alpha),
+        "alert": alert, "stopped_futility": stopped_futility,
+        "attested_at": None, "attested_executed": False,
+        "complete_max": None if np.isneginf(complete_max) else float(complete_max),
+        "steps": steps, "tokens_inspected": tokens_inspected,
+        "tokens_full": tokens_full,
+        "tokens_saved_pct": round(100 * (1 - tokens_inspected / tokens_full)) if tokens_full else 0,
+        "actions_executed": len(steps), "route_length": len(DEFAULT_ROUTE),
         "n_actions": bundle.n_actions,
     }
 
@@ -1254,18 +1589,28 @@ def aggregate_by_subgroup(records, minimum_n=5):
 FIXED_ACTION = ("ll", 1024)
 
 
-def _screen_construction(c, doc, bundle, alpha, pre):
+def _screen_construction(c, doc, bundle, alpha, pre, n_tokens=None):
     """Dispatch one construction, including the fixed single-action
     comparator (ll@1024 at full weight): the matched-error baseline for
     the preregistered efficiency comparison, and the Simes refinement."""
     if c == "A":
-        return screen_a(doc, bundle, alpha, pre=pre)
+        return screen_a(doc, bundle, alpha, pre=pre, n_tokens=n_tokens)
+    if c == "A_sparse":
+        return screen_a(doc, bundle, alpha, pre=pre, n_tokens=n_tokens,
+                        weights=SPARSE_A_WEIGHTS)
+    if c == "A_sparse2":
+        return screen_a(doc, bundle, alpha, pre=pre, n_tokens=n_tokens,
+                        weights=SPARSE_A2_WEIGHTS)
     if c == "B":
-        return screen_b(doc, bundle, alpha, pre=pre)
+        return screen_b(doc, bundle, alpha, pre=pre, n_tokens=n_tokens)
+    if c == "B_full":
+        return screen_b_full(doc, bundle, alpha, pre=pre, n_tokens=n_tokens)
+    if c in ("Mondrian", "M"):
+        return screen_b(doc, bundle, alpha, pre=pre, n_tokens=n_tokens, mondrian=True)
     if c in ("Simes", "S"):
-        return screen_simes(doc, bundle, alpha, pre=pre)
+        return screen_simes(doc, bundle, alpha, pre=pre, n_tokens=n_tokens)
     if c == "fixed":
-        return screen_a(doc, bundle, alpha, pre=pre,
+        return screen_a(doc, bundle, alpha, pre=pre, n_tokens=n_tokens,
                         actions=[FIXED_ACTION], weights={FIXED_ACTION: 1.0})
     raise ValueError(f"unknown construction {c!r}")
 
@@ -1289,6 +1634,7 @@ def evaluate_cells(bundle, humans, ais, constructions, alphas, progress=None, sc
     paired_ai = {c: {a: [] for a in alphas} for c in constructions}
     docs_all = humans[:n] + ais[:n]
     pres = [score_fn(doc) for doc in docs_all]
+    n_tokens_all = [count_tokens(doc) for doc in docs_all]
     # Plan before screening: A's route length for early-decision is the
     # resolution-aware active set for this (m, alpha), not the registered size.
     plans = {a: a_weight_plan(bundle.m, a, bundle.n_actions) for a in alphas}
@@ -1301,19 +1647,25 @@ def evaluate_cells(bundle, humans, ais, constructions, alphas, progress=None, sc
                    "human_words": len(humans[i].split()),
                    "ai_words": len(ais[i].split()),
                    "alerts": {}, "tokens": {}, "futility": {}}
-        for label, doc, pre in (("human", humans[i], pres[i]), ("ai", ais[i], pres[n + i])):
+        for label, doc, pre, n_tok in (
+                ("human", humans[i], pres[i], n_tokens_all[i]),
+                ("ai", ais[i], pres[n + i], n_tokens_all[n + i])):
             for c in constructions:
                 for a in alphas:
-                    res = _screen_construction(c, doc, bundle, a, pre)
+                    res = _screen_construction(c, doc, bundle, a, pre, n_tokens=n_tok)
                     if res["alert"]:
                         counts[c][a][0 if label == "human" else 1] += 1
                     cost[c][a][0] += res["tokens_inspected"]
                     cost[c][a][1] += res["tokens_saved_pct"]
                     acts[c][a] += res["actions_executed"]
-                    if c == "B":
+                    if c in ("B", "B_full"):
                         full_steps = len(DEFAULT_ROUTE)
                     elif c == "fixed":
                         full_steps = 1
+                    elif c == "A_sparse":
+                        full_steps = len(SPARSE_A_WEIGHTS)
+                    elif c == "A_sparse2":
+                        full_steps = len(SPARSE_A2_WEIGHTS)
                     elif c in ("Simes", "S"):
                         # Simes evaluates the whole ordered vector: no early exit
                         full_steps = bundle.n_actions
@@ -1346,6 +1698,10 @@ def evaluate_cells(bundle, humans, ais, constructions, alphas, progress=None, sc
             return resolution_simes(a, bundle.n_actions)
         if c == "fixed":
             return resolution_a(bundle.m, a, 1.0)
+        if c == "A_sparse":
+            return resolution_a(bundle.m, a, min(SPARSE_A_WEIGHTS.values()))
+        if c == "A_sparse2":
+            return resolution_a(bundle.m, a, min(SPARSE_A2_WEIGHTS.values()))
         plan = plans[a]
         if plan["n_active"] <= 0:
             return plan["m_required"]
@@ -1357,15 +1713,24 @@ def evaluate_cells(bundle, humans, ais, constructions, alphas, progress=None, sc
         "n": n,
         "m_required": _m_required(c, a),
         "resolution_ok": bundle.m >= _m_required(c, a),
-        "a_n_active": plans[a]["n_active"] if c == "A" else None,
-        "a_w": plans[a]["w"] if c == "A" else None,
+        "a_n_active": (plans[a]["n_active"] if c == "A"
+                       else (len(SPARSE_A_WEIGHTS) if c == "A_sparse"
+                             else (len(SPARSE_A2_WEIGHTS) if c == "A_sparse2" else None))),
+        "a_w": (plans[a]["w"] if c == "A"
+                else (min(SPARSE_A_WEIGHTS.values()) if c == "A_sparse"
+                      else (min(SPARSE_A2_WEIGHTS.values()) if c == "A_sparse2" else None))),
         "human_alerts": counts[c][a][0],
         "ai_alerts": counts[c][a][1],
         "human_rate": round(counts[c][a][0] / n, 4),
         "ai_rate": round(counts[c][a][1] / n, 4),
+        "human_ci_low": round(wilson_interval(counts[c][a][0], n)[0], 4),
+        "human_ci_high": round(wilson_interval(counts[c][a][0], n)[1], 4),
+        "ai_ci_low": round(wilson_interval(counts[c][a][1], n)[0], 4),
+        "ai_ci_high": round(wilson_interval(counts[c][a][1], n)[1], 4),
         # cost accumulators sum over 2n screened docs (human + ai), so the
         # divisor is 2n: per-document means, never exceeding the budget
         "mean_tokens_inspected": round(cost[c][a][0] / (2 * n)),
+        "cost_basis": "tokens",
         "mean_savings_pct": round(cost[c][a][1] / (2 * n)),
         "mean_actions": round(acts[c][a] / (2 * n), 2),
         "early_decision_human": early[c][a][0],
@@ -1381,13 +1746,50 @@ def evaluate_cells(bundle, humans, ais, constructions, alphas, progress=None, sc
     if "A" in constructions and "B" in constructions:
         for a in alphas:
             ci = paired_difference_ci(paired_ai["A"][a], paired_ai["B"][a])
+            ratio = (round((cost["B"][a][0] / n) / max(1, cost["A"][a][0] / n), 4)
+                     if "B" in constructions else None)
             paired.append({
+                "comparison": "A_minus_B",
                 "alpha": a,
                 "n": n,
-                "power_diff_A_minus_B": round(ci["diff"], 4),
+                "power_diff": round(ci["diff"], 4),
                 "power_diff_lower_95": round(ci["lower_95"], 4),
-                "cost_ratio_B_over_A": (round((cost["B"][a][0] / n) / max(1, cost["A"][a][0] / n), 4)
-                                        if "B" in constructions else None),
+                "power_diff_A_minus_B": round(ci["diff"], 4),
+                "cost_ratio_B_over_A": ratio,
+                "cost_ratio_right_over_left": ratio,
+                "cost_basis": "tokens",
+            })
+    if "B" in constructions and "fixed" in constructions:
+        for a in alphas:
+            ci = paired_difference_ci(paired_ai["B"][a], paired_ai["fixed"][a])
+            ratio = (round((cost["B"][a][0] / n) / max(1, cost["fixed"][a][0] / n), 4)
+                     if "fixed" in constructions else None)
+            paired.append({
+                "comparison": "B_minus_fixed",
+                "alpha": a,
+                "n": n,
+                "power_diff": round(ci["diff"], 4),
+                "power_diff_lower_95": round(ci["lower_95"], 4),
+                "power_diff_B_minus_fixed": round(ci["diff"], 4),
+                "cost_ratio_B_over_fixed": ratio,
+                "cost_ratio_right_over_left": ratio,
+                "cost_basis": "tokens",
+            })
+    if "A" in constructions and "A_sparse" in constructions:
+        for a in alphas:
+            ci = paired_difference_ci(paired_ai["A_sparse"][a], paired_ai["A"][a])
+            ratio = (round((cost["A_sparse"][a][0] / n) / max(1, cost["A"][a][0] / n), 4)
+                     if "A_sparse" in constructions else None)
+            paired.append({
+                "comparison": "A_sparse_minus_A",
+                "alpha": a,
+                "n": n,
+                "power_diff": round(ci["diff"], 4),
+                "power_diff_lower_95": round(ci["lower_95"], 4),
+                "power_diff_A_sparse_minus_A": round(ci["diff"], 4),
+                "cost_ratio_A_sparse_over_A": ratio,
+                "cost_ratio_right_over_left": ratio,
+                "cost_basis": "tokens",
             })
     return rows, paired, detail_out
 
@@ -1411,7 +1813,7 @@ def _binoc_consumed(name, total):
 
 
 def benchmark(bundle, n, corpus, alphas=(0.01, 0.05, 0.1),
-              constructions=("A", "B"), progress=None):
+              constructions=("A", "A_sparse", "Simes", "B", "B_full", "fixed"), progress=None):
     """Evaluate empirical alert rates on human vs AI-generated documents.
 
     Human documents the calibration already consumed are skipped (in pool
@@ -1441,7 +1843,10 @@ def benchmark(bundle, n, corpus, alphas=(0.01, 0.05, 0.1),
     return {"corpus": corpus, "n": n, "rows": rows, "paired": paired,
             "matched": corpus == bundle.corpus,
             "calibration_corpus": bundle.corpus,
-            "m": bundle.m, "n_actions": bundle.n_actions}
+            "m": bundle.m, "n_actions": bundle.n_actions,
+            "sparse_a": USE_SPARSE_A,
+            "cost_basis": "tokens",
+            "constructions": list(constructions)}
 
 
 # ---------------------------------------------------------------------------
@@ -1504,14 +1909,14 @@ def cache_compatible(path):
 
 
 def main():
-    global BASE_MODEL, DEVICE, CACHE_DIR, CORPUS, USE_BINOCULARS, USE_FASTDETECT
+    global BASE_MODEL, DEVICE, CACHE_DIR, CORPUS, USE_BINOCULARS, USE_FASTDETECT, USE_SPARSE_A
     ap = argparse.ArgumentParser(description="Project Burnwatch — adaptive within-document AI-text screening")
     ap.add_argument("--calibrate", action="store_true", help="build calibration cache")
     ap.add_argument("--screen", type=str, default=None, help="text file to screen")
     ap.add_argument("--replay", type=str, default=None,
                     help="text file: verify the two constructions are deterministic and "
                          "consistent with the frozen calibration (replay harness)")
-    ap.add_argument("--construction", choices=["A", "B", "Simes", "both"], default="B",
+    ap.add_argument("--construction", choices=["A", "B", "Simes", "Mondrian", "both"], default="B",
                     help="which rule to screen with (default B; 'both' prints A, "
                          "Simes, and B on one scoring pass)")
     ap.add_argument("--alpha", type=float, default=0.05)
@@ -1524,6 +1929,10 @@ def main():
                     help="add the contrasting-model detector to the family")
     ap.add_argument("--fastdetect", action="store_true",
                     help="add the Fast-DetectGPT conditional-curvature detector to the family")
+    ap.add_argument("--mondrian", action="store_true",
+                    help="store word-count strata for the opt-in Mondrian screening path")
+    ap.add_argument("--sparse-a", action="store_true",
+                    help="focused Construction A: one fixed action at weight 1")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--cache-dir", default=CACHE_DIR)
     args = ap.parse_args()
@@ -1532,6 +1941,7 @@ def main():
     CORPUS = args.corpus
     USE_BINOCULARS = args.binoculars
     USE_FASTDETECT = args.fastdetect
+    USE_SPARSE_A = args.sparse_a
     os.environ["XDG_CACHE_HOME"] = CACHE_DIR
     print(f"[conformal] model={BASE_MODEL} corpus={CORPUS} device={DEVICE} "
           f"binoculars={USE_BINOCULARS} fastdetect={USE_FASTDETECT}", file=sys.stderr, flush=True)
@@ -1540,7 +1950,7 @@ def main():
                       args.corpus, args.binoculars, args.fastdetect)
     if args.calibrate or not os.path.exists(path) or not cache_compatible(path):
         print("[conformal] building calibration...", file=sys.stderr, flush=True)
-        bundle = build_calibration(args.m, args.n_dev)
+        bundle = build_calibration(args.m, args.n_dev, mondrian=args.mondrian)
         save_bundle(bundle, path)
         print(f"[conformal] saved {path}", file=sys.stderr, flush=True)
     else:
@@ -1558,8 +1968,11 @@ def main():
             res = screen_a(text, bundle, args.alpha)
         elif args.construction == "Simes":
             res = screen_simes(text, bundle, args.alpha)
+        elif args.construction == "Mondrian":
+            res = screen_b(text, bundle, args.alpha, mondrian=True)
         else:
             res = screen_b(text, bundle, args.alpha)
+        res["slop"] = slop.scan(text)
         print(json.dumps(res))
 
     if args.replay:

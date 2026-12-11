@@ -13,13 +13,20 @@ described in the PDF.
 | `pathwise_conformal_proof.pdf` | Compiled proof (11 pages) |
 | `website-audit-2026-11-03.md` | Burnwatch UI/API audit (navigation, gates, Simes, audit log) |
 | `architecture-review-2026-11-04.md` | Goldfish architecture review and implemented modular-monolith hardening |
+| `power-review-2026-12-10.md` | Power review, Turnitout/Mondrian additions, and Lean proof audit |
+| `lean/REUSE.md` | Reusable PaperLib Lean modules for conformal rank, Simes, Mondrian, Bonferroni, and audit bounds |
+| `arxiv-benchmark-research-2026-12-10.md` | Targeted arXiv scan for benchmark design and calibration |
+| `corpus-candidates-2026-12-10.md` | Online availability/license check for candidate corpora |
 | `website-screenshots/` | Screenshots from the UI audit |
 
-The reviews cover `paper/main.tex` (the in-repo draft). `Conformal_v2.pdf` is
-the authoritative 36-page manuscript and includes a Simes path (Proposition
-4.8) and a different section structure; the website audit flags that divergence
-(W6). Re-run the reviews against `Conformal_v2.pdf` before treating them as a
-review of the authoritative version.
+The reviews cover the pre-revision `paper/main.tex` (before the 4 November
+2026 revision). The revision is now in `paper/main.tex`/`paper/main.pdf`; it
+retitles the paper, corrects the Lemma A.1 proof, adds the data-integrity audit,
+and adds the Simes refinement. `Conformal_v2.pdf` is the authoritative 36-page
+manuscript and includes a Simes path (Proposition 4.8) and a different section
+structure; the website audit flags that divergence (W6). Re-run the reviews
+against the revised `paper/main.tex` and `Conformal_v2.pdf` before treating them
+as a review of the current authoritative version.
 
 The paper reviews are in the SteinGate project, following that project's
 `paper-review` and `hourglass-paper-writer` conventions. Paths below are

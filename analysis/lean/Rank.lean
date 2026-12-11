@@ -143,9 +143,9 @@ lemma upperRank_event_prob_eq {Ω : Type*} [MeasurableSpace Ω]
   let π : Equiv.Perm (Fin n) := Equiv.swap 0 i
   have hmap := h_exch π
   have hTi : Measurable (fun ω => fun j => V (π j) ω) :=
-    measurable_pi_lambda _ (fun j => hV (π j))
+    Measurable.of_eval (fun j => hV (π j))
   have hT0 : Measurable (fun ω => fun j => V j ω) :=
-    measurable_pi_lambda _ hV
+    Measurable.of_eval hV
   have happly := congrArg (fun μ : Measure (Fin n → ℝ) => μ A0) hmap
   rw [Measure.map_apply_of_aemeasurable hTi.aemeasurable hA0,
       Measure.map_apply_of_aemeasurable hT0.aemeasurable hA0] at happly
@@ -311,11 +311,11 @@ theorem Exchangeable.comp_real {Ω D : Type*} [MeasurableSpace Ω]
   classical
   intro π
   have hF : Measurable (fun h : Fin n → D => fun i => f (h i)) :=
-    measurable_pi_lambda _ (fun i => hf.comp (measurable_pi_apply i))
+    Measurable.of_eval (fun i => hf.comp (measurable_pi_apply i))
   have hHπ : Measurable (fun ω => fun i => H (π i) ω) :=
-    measurable_pi_lambda _ (fun i => hH (π i))
+    Measurable.of_eval (fun i => hH (π i))
   have hH0 : Measurable (fun ω => fun i => H i ω) :=
-    measurable_pi_lambda _ hH
+    Measurable.of_eval hH
   calc
     P.map (fun ω => fun i => f (H (π i) ω))
         = (P.map (fun ω => fun i => H (π i) ω)).map

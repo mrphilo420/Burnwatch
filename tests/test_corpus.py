@@ -51,7 +51,7 @@ class DefaultSizeTests(unittest.TestCase):
             self.assertTrue(row["simes_ok"], f"Simes fails at α={row['alpha']}")
 
     def test_default_m_fits_every_count_for_the_default_family(self):
-        self.assertAllFit(4000, 16)
+        self.assertAllFit(4000, 20)
 
     def test_default_m_fits_every_count_with_the_full_family(self):
         original = (conformal.USE_BINOCULARS, conformal.USE_FASTDETECT,
@@ -61,7 +61,7 @@ class DefaultSizeTests(unittest.TestCase):
         conformal.BASE_MODEL = "gpt2"
         try:
             n_actions = len(conformal.active_detectors()) * len(conformal.BUDGETS)
-            self.assertEqual(n_actions, 24)
+            self.assertEqual(n_actions, 28)
             self.assertAllFit(4000, n_actions)
         finally:
             (conformal.USE_BINOCULARS, conformal.USE_FASTDETECT,
@@ -185,7 +185,9 @@ class ShortPoolTests(unittest.TestCase):
              conformal.CORPUS) = original
         self.assertIn("corpus 'pubmed' has 1 eligible human documents", message)
         self.assertIn("need 4,050 = m 4,000 + n_dev 50", message)
-        self.assertIn("m >= 3,380", message)
+        n_actions = len(conformal.active_detectors()) * len(conformal.BUDGETS)
+        self.assertIn(f"m >= {conformal.resolution_simes(0.001, n_actions):,}",
+                      message)
         self.assertIn("lower --m to at most 0", message)
 
 

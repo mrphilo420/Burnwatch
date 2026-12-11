@@ -1,5 +1,5 @@
 
-const LEVELS = { alert:{color:'#f43f5e'}, clear:{color:'#22d3ee'}, referral:{color:'#22d3ee'} };
+const LEVELS = { alert:{color:'#ff8a9a'}, clear:{color:'#22d3ee'}, referral:{color:'#22d3ee'} };
 const STATE = { alpha:0.05, model:'gpt2', binoculars:false, fast:false, running:false, jobId:null,
   corpus:'realdet' };
 const BENCH = { corpus:'ccnews', n:20 };
@@ -36,14 +36,32 @@ function showTab(name){
   if(!TABS.includes(name)) name = 'screen';
   TABS.forEach(t=>{
     $(`tab-${t}`).hidden = (t !== name);
-    document.querySelector(`.tab[data-tab="${t}"]`).classList.toggle('active', t === name);
+    const btn = document.querySelector(`.tab[data-tab="${t}"]`);
+    btn.classList.toggle('active', t === name);
+    btn.setAttribute('aria-selected', t === name ? 'true' : 'false');
+    btn.tabIndex = t === name ? 0 : -1;
   });
   history.replaceState(null, '', `#${name}`);
+  const active = document.querySelector(`.tab[data-tab="${name}"]`);
+  if(active && active.scrollIntoView){
+    active.scrollIntoView({block:'nearest', inline:'center'});
+  }
+  if(window.scrollY > 0) window.scrollTo({top:0, behavior:'auto'});
   if(name === 'history') loadHistory();
 }
 function applyHash(){ showTab((location.hash || '#screen').replace('#','')); }
 document.querySelectorAll('.tab').forEach(t=>{
   t.addEventListener('click', ()=>showTab(t.dataset.tab));
+  t.addEventListener('keydown', e=>{
+    const idx = TABS.indexOf(t.dataset.tab);
+    if(idx < 0) return;
+    let next = null;
+    if(e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % TABS.length;
+    if(e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + TABS.length) % TABS.length;
+    if(e.key === 'Home') next = 0;
+    if(e.key === 'End') next = TABS.length - 1;
+    if(next !== null){ e.preventDefault(); const btn=document.querySelector(`.tab[data-tab="${TABS[next]}"]`); btn.focus(); showTab(TABS[next]); }
+  });
 });
 window.addEventListener('hashchange', applyHash);
 
@@ -83,7 +101,7 @@ async function loadHistory(){
     body.innerHTML = data.jobs.map(job=>{
       const s = job.summary || {};
       const status = job.status || '—';
-      const canView = status === 'done';
+      const canView = status === 'done' && ['screen','file'].includes(job.kind);
       return `<tr>
         <td>${historyTime(job.created)}</td>
         <td>${job.kind || '—'}</td>
@@ -108,11 +126,18 @@ async function viewHistoryJob(id){
     $('history-note').textContent = data.error || `Run ${id} is not finished.`;
     return;
   }
+  if(!data.result.A || !data.result.B){
+    $('history-note').textContent = 'This run is a benchmark or model record; open the Benchmark tab to rerun it.';
+    return;
+  }
   data.result._noLocalText = true;
   render(data.result);
   showTab('screen');
   $('results').hidden = false;
-  setTimeout(()=>$('results').scrollIntoView({behavior:'smooth'}), 200);
+  setTimeout(()=>{
+    $('results').scrollIntoView({behavior:'smooth'});
+    $('results').focus({preventScroll:true});
+  }, 200);
 }
 document.addEventListener('click', e=>{
   const btn = e.target.closest('[data-history-view]');
@@ -124,7 +149,7 @@ if(historyRefresh) historyRefresh.addEventListener('click', loadHistory);
 /* ── status ── */
 function applyStatus(s){
   const c = s.calibration;
-  const calTxt = c.status === 'ready' ? `${c.m} docs ✓` : c.status;
+  const calTxt = c.status === 'ready' ? `m=${c.m.toLocaleString('en-US')} ✓` : c.status;
   $('nav-cal').textContent = calTxt;
   $('subnav-chip').textContent = `${MODEL_LABELS[c.model] || c.model} · ${c.corpus} · ${s.device.toUpperCase()} · ${calTxt}`;
   $('foot-model').textContent = c.model;
@@ -134,7 +159,7 @@ function applyStatus(s){
       `${MODEL_LABELS[c.model] || c.model} · ${c.corpus} · m=${c.m} · n_dev=${c.n_dev} · ${s.device.toUpperCase()}` +
       (c.diagnostics && c.diagnostics.max_share_top ? ` · bottleneck ${c.diagnostics.max_share_top.action}` : '');
   }
-  $('foot-cal').textContent = c.status === 'ready' ? `${c.m} + ${c.n_dev} docs · ${c.corpus}` : c.status;
+  $('foot-cal').textContent = c.status === 'ready' ? `m=${c.m.toLocaleString('en-US')} + ${c.n_dev} dev · ${c.corpus}` : c.status;
   $('bench-hint').textContent = `family: ${c.detectors.join(', ')} × budgets ${c.budgets.join('/')}`
     + (c.binoculars ? ' · contrasting-model detector on' : '')
     + (c.fastdetect ? ' · Fast-DetectGPT curvature on' : '');
@@ -181,12 +206,14 @@ function renderModelChips(c){
     const selected = m === c.model;
     return `<button class="chip${selected ? ' selected' : ''}" data-value="${m}">${MODEL_LABELS[m] || m}${ready ? ' · cached' : ''}</button>`;
   }).join('');
+  syncChipState(grid);
   grid.querySelectorAll('.chip').forEach(chip=>{
     chip.addEventListener('click', ()=>{
       if(STATE.running || benchRunning) return;
       const model = chip.dataset.value;
       grid.querySelectorAll('.chip').forEach(x=>x.classList.remove('selected'));
       chip.classList.add('selected');
+      invalidateResult();
       selectModel(model, STATE.binoculars, STATE.fast);
     });
   });
@@ -336,18 +363,71 @@ function computeAudit(){
 $('audit-go').addEventListener('click', computeAudit);
 $('audit-n').addEventListener('keydown', e=>{ if(e.key === 'Enter') computeAudit(); });
 
+/* Chips are toggle buttons; mirror .selected into aria-pressed. */
+function syncChipState(root=document){
+  root.querySelectorAll('.chip-grid .chip').forEach(c=>{
+    c.setAttribute('aria-pressed', c.classList.contains('selected') ? 'true' : 'false');
+  });
+}
+syncChipState();
+new MutationObserver(()=>syncChipState()).observe(document.body,
+  {subtree:true, childList:true, attributes:true, attributeFilter:['class']});
+
 /* ── FAQ accordion ── */
-document.querySelectorAll('.faq-q').forEach(q=>{
+document.querySelectorAll('.faq-q').forEach((q, i)=>{
+  const a = q.nextElementSibling;
+  if(a){
+    if(!a.id) a.id = `faq-a-${i}`;
+    q.setAttribute('aria-controls', a.id);
+  }
+  q.setAttribute('aria-expanded', q.parentElement.classList.contains('open') ? 'true' : 'false');
   q.addEventListener('click', ()=>{
-    q.parentElement.classList.toggle('open');
+    const open = q.parentElement.classList.toggle('open');
+    q.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
 });
 
+/* ── stale-result handling ── */
+function invalidateResult(){
+  if(!$('results') || $('results').hidden) return;
+  $('results').hidden = true;
+  $('marked-card').hidden = true;
+  $('btn-marked').hidden = true;
+  $('screen-verdict').hidden = true;
+  $('result-source').hidden = true;
+  $('progress').hidden = true;
+  STATE.lastResult = null;
+  $('btn-copy-result').hidden = true;
+  $('btn-download-result').hidden = true;
+}
+
 /* ── word count ── */
 const input = $('text-input');
+function alphaWord(v){
+  if(v <= 0.001) return 'strict';
+  if(v <= 0.01) return 'strict';
+  if(v <= 0.05) return 'balanced';
+  return 'sensitive';
+}
+function updateQuickAlpha(){
+  const el = $('quick-alpha');
+  if(el) el.textContent = STATE.alpha;
+  const q = document.querySelector('.quick-setting span');
+  if(q) q.innerHTML = `False-alarm rate <b id="quick-alpha">${STATE.alpha}</b> · ${alphaWord(STATE.alpha)}`;
+}
+const alphaEdit = $('btn-alpha-edit');
+if(alphaEdit) alphaEdit.addEventListener('click', ()=>{
+  const target = document.querySelector('.chip-grid[data-group="alpha"] .chip.selected');
+  if(target){
+    target.scrollIntoView({behavior:'smooth', block:'center'});
+    target.focus({preventScroll:true});
+  }
+});
+updateQuickAlpha();
 input.addEventListener('input', ()=>{
+  invalidateResult();
   const w = input.value.trim().split(/\s+/).filter(Boolean).length;
-  $('word-count').textContent = `${w} word${w===1?'':'s'}`;
+  $('word-count').textContent = `${w} word${w===1?'':'s'} · ${input.value.length.toLocaleString()}/10,000 characters`;
 });
 const SAMPLE_TEXT = "The committee reviewed the proposal on Tuesday and asked for a short summary of the main risks. Most members agreed that the timeline was realistic, but several wanted more detail about the budget and the hiring plan. The chair said the group would revisit the document next month after the finance team had a chance to comment. No final decision was made, and the proposal remains open for revision.";
 $('btn-sample-text').addEventListener('click', ()=>{
@@ -378,18 +458,36 @@ document.querySelectorAll('.chip-grid[data-group="alpha"]')[0]?.addEventListener
   document.querySelectorAll('.chip-grid[data-group="alpha"] .chip').forEach(c=>c.classList.remove('selected'));
   chip.classList.add('selected');
   STATE.alpha = parseFloat(chip.dataset.value);
+  updateQuickAlpha();
+  invalidateResult();
   resolutionHint();
 });
 
 /* ── input tabs: paste vs upload ── */
-document.querySelectorAll('.input-tab').forEach(t=>{
-  t.addEventListener('click', ()=>{
-    document.querySelectorAll('.input-tab').forEach(x=>x.classList.toggle('active', x === t));
-    const which = t.dataset.input;
-    $('input-panel-text').hidden = (which !== 'text');
-    $('input-panel-file').hidden = (which !== 'file');
+const inputTabs = [...document.querySelectorAll('.input-tab')];
+function selectInputTab(t){
+  inputTabs.forEach(x=>{
+    const on = x === t;
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-selected', on ? 'true' : 'false');
+    x.tabIndex = on ? 0 : -1;
+  });
+  const which = t.dataset.input;
+  $('input-panel-text').hidden = (which !== 'text');
+  $('input-panel-file').hidden = (which !== 'file');
+}
+inputTabs.forEach((t, i)=>{
+  t.addEventListener('click', ()=>selectInputTab(t));
+  t.addEventListener('keydown', e=>{
+    let next = null;
+    if(e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % inputTabs.length;
+    if(e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + inputTabs.length) % inputTabs.length;
+    if(e.key === 'Home') next = 0;
+    if(e.key === 'End') next = inputTabs.length - 1;
+    if(next !== null){ e.preventDefault(); selectInputTab(inputTabs[next]); inputTabs[next].focus(); }
   });
 });
+selectInputTab(document.querySelector('.input-tab.active') || inputTabs[0]);
 
 /* ── file upload ── */
 const ALLOWED_EXT = ['.pdf', '.docx', '.txt', '.md'];
@@ -399,6 +497,7 @@ let fileJobRunning = false;
 function setFileError(msg){
   $('file-progress').hidden = false;
   $('file-fill').style.width = '0%';
+  $('file-fill').parentElement.setAttribute('aria-valuenow', '0');
   $('file-label').textContent = msg;
   $('file-label').classList.add('progress-error');
 }
@@ -413,6 +512,7 @@ function acceptFile(file){
   if(file.size > 20 * 1024 * 1024){ setFileError('File too large (max 20 MB).'); return; }
   if(file.size === 0){ setFileError('File is empty.'); return; }
   pendingFile = file;
+  invalidateResult();
   const kb = file.size > 1024 * 1024 ? (file.size / (1024*1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(file.size / 1024)) + ' KB';
   const chip = $('file-chip');
   chip.textContent = '';
@@ -436,6 +536,7 @@ const dropZone = $('upload-drop');
 dropZone.addEventListener('drop', e=>{ if(e.dataTransfer.files[0]) acceptFile(e.dataTransfer.files[0]); });
 $('btn-file-clear').addEventListener('click', ()=>{
   pendingFile = null;
+  invalidateResult();
   $('file-input').value = '';
   $('upload-ready').hidden = true;
   $('upload-drop').hidden = false;
@@ -450,6 +551,7 @@ async function screenFile(){
   $('btn-screen-file').textContent = 'Screening file…';
   $('file-progress').hidden = false;
   $('file-fill').style.width = '3%';
+  $('file-fill').parentElement.setAttribute('aria-valuenow', '3');
   $('file-label').textContent = 'Uploading…';
   clearFileError();
   try{
@@ -478,6 +580,7 @@ function finishFile(){
   fileJobRunning = false; unlockConfig();
   $('btn-screen-file').disabled = false; $('btn-screen-file').textContent = 'Screen file';
   $('file-fill').style.width = '100%';
+  $('file-fill').parentElement.setAttribute('aria-valuenow', '100');
   $('file-label').textContent = 'Done. Results below.';
   pendingFile = null;
   $('file-input').value = '';
@@ -486,6 +589,9 @@ async function pollFile(){
   const {data: j} = await window.JobClient.get(STATE.jobId);
   pollFailures.file = 0;
   if(j.status === 'done'){
+    if(pendingFile && j.result.file){
+      j.result.file.name = pendingFile.name.split(/[\\/]/).pop();
+    }
     render(j.result);
     finishFile();
     resultsSec.hidden = false;
@@ -499,6 +605,7 @@ async function pollFile(){
   }
   const pct = j.status === 'scoring' ? 60 : 15;
   $('file-fill').style.width = pct + '%';
+  $('file-fill').parentElement.setAttribute('aria-valuenow', String(pct));
   $('file-label').textContent = `${j.detail || j.status} · ${j.elapsed || 0}s`;
   return true;
 }
@@ -512,6 +619,7 @@ const STATUS_PCT = { queued:3, scoring:60, done:100 };
 function setProgress(pct, text, isError){
   progress.hidden = false;
   fill.style.width = pct + '%';
+  fill.parentElement.setAttribute('aria-valuenow', String(Math.round(pct)));
   label.textContent = text;
   label.classList.toggle('progress-error', !!isError);
 }
@@ -522,7 +630,7 @@ function setBusy(b){
   $('btn-bench').disabled = b;
   $('btn-screen-file').disabled = b;
   $('btn-detect').textContent = b ? 'Screening…' : 'Screen: A · Simes · B';
-  $('btn-detect-nav').textContent = b ? 'Screening…' : 'Screen';
+  $('btn-detect-nav').disabled = b;
   if(b) lockConfig(); else unlockConfig();
 }
 
@@ -531,6 +639,10 @@ async function detect(){
   if(STATE.running || benchRunning || fileJobRunning) return;
   if(text.split(/\s+/).length < 32){
     setProgress(0, 'Please paste at least 32 words.', true); progress.hidden = false;
+    return;
+  }
+  if(text.length > 10000){
+    setProgress(0, 'Text is too long: maximum 10,000 characters.', true); progress.hidden = false;
     return;
   }
   setBusy(true); setProgress(3, 'Queued…');
@@ -573,6 +685,7 @@ async function poll(){
   if(j.status === 'done'){
     render(j.result);
     setProgress(100, `Done in ${j.result.elapsed_seconds}s · ${j.result.m} calibration documents`);
+    setTimeout(()=>{ progress.hidden = true; }, 3000);
     setBusy(false); STATE.jobId = null;
     resultsSec.hidden = false;
     setTimeout(()=>resultsSec.scrollIntoView({behavior:'smooth'}), 250);
@@ -627,6 +740,7 @@ async function pollBenchmark(jobId){
   if(j.status === 'done'){
     renderBenchmark(j.result);
     benchFill.style.width = '100%';
+    benchFill.parentElement.setAttribute('aria-valuenow', '100');
     benchLabel.textContent = `Done in ${j.result.elapsed_seconds}s · ${j.result.n} docs per class`;
     resetBenchButton();
     return false;
@@ -639,17 +753,16 @@ async function pollBenchmark(jobId){
   }
   const pct = j.status === 'scoring' ? 70 : (j.status === 'downloading' ? 20 : 5);
   benchFill.style.width = pct + '%';
+  benchFill.parentElement.setAttribute('aria-valuenow', String(pct));
   benchLabel.textContent = `${j.detail || j.status} · ${j.elapsed || 0}s`;
   return true;
 }
 function renderBenchmark(res){
   $('bench-table').hidden = false;
   $('bench-body').innerHTML = res.rows.map(row=>{
-    const flagHtml = humanRateFlags(row).map(f =>
+    const flagHtml = humanRateFlags(row, res.matched).map(f =>
       `<span title="${f.title.replace(/"/g, '&quot;')}"> ${f.text}</span>`).join('');
-    const costCell = row.construction === 'B'
-      ? `<b>${row.mean_tokens_inspected}</b> (${row.mean_savings_pct}%, ${row.mean_actions} acts)`
-      : `<b>${row.mean_tokens_inspected}</b> (0%, ${row.mean_actions} acts)`;
+    const costCell = `<b>${row.mean_tokens_inspected}</b> (${row.mean_savings_pct}%, ${row.mean_actions} acts)`;
     const fut = (row.construction === 'B' && row.futility_human != null)
       ? ` · futility: human ${(row.futility_human_rate*100).toFixed(0)}%, AI ${(row.futility_ai_rate*100).toFixed(0)}%`
       : '';
@@ -718,19 +831,24 @@ function interpretBenchmark(res){
   }
   lines.push(['ccnews','cnn','pubmed','binoc-all'].includes(res.corpus)
     ? 'Binoculars corpus, falcon-7b generations.'
-    : 'Deck-recommended corpus (RAID, DetectRL-X, or RealDet).');
+    : ['raid','detectrl','realdet'].includes(res.corpus)
+      ? 'Deck-recommended corpus (RAID, DetectRL-X, or RealDet).'
+      : 'Candidate corpus loaded from the registry; treat a mismatched-calibration run as a domain probe.');
   for(const row of res.rows){
-    const over = alphaExceeds(row.n, row.human_alerts, row.alpha);
+    const over = res.matched === false ? false : alphaExceeds(row.n, row.human_alerts, row.alpha);
     const sep = row.ai_rate - row.human_rate;
     const sepWord = sep >= 0.2 ? 'clear separation' : (sep >= 0.05 ? 'weak separation' : 'no separation');
-    lines.push(`${row.construction} α=${row.alpha}: humans ${row.human_alerts}/${row.n}${over ? ', above the bound' : ', inside the bound'}; AI ${row.ai_alerts}/${row.n} flagged, ${sepWord}.`);
+    const boundWord = res.matched === false ? ', descriptive only' : (over ? ', above the bound' : ', inside the bound');
+    lines.push(`${row.construction} α=${row.alpha}: humans ${row.human_alerts}/${row.n}${boundWord}; AI ${row.ai_alerts}/${row.n} flagged, ${sepWord}.`);
   }
   if(res.paired && res.paired.length){
     lines.push(res.paired.map(p=>{
-      const gain = (1 - p.cost_ratio_B_over_A) * 100;
-      return `α=${p.alpha}: paired power diff (A−B) ${(p.power_diff_A_minus_B*100).toFixed(1)}pts ` +
-             `(95% lower bound ${(p.power_diff_lower_95*100).toFixed(1)}pts), ` +
-             `B costs ${(p.cost_ratio_B_over_A*100).toFixed(0)}% of A (${gain.toFixed(0)}% cheaper).`;
+      const diff = p.power_diff ?? p.power_diff_A_minus_B;
+      const lower = p.power_diff_lower_95;
+      const ratio = p.cost_ratio_right_over_left ?? p.cost_ratio_B_over_A;
+      const label = p.comparison || 'A_minus_B';
+      return `α=${p.alpha} ${label}: paired power diff ${(diff*100).toFixed(1)}pts ` +
+             `(95% lower bound ${(lower*100).toFixed(1)}pts), cost ratio ${(ratio*100).toFixed(0)}%.`;
     }).join('  '));
   }
   lines.push('Study bar: ≥20% cheaper at the same α, paired power lower bound above −0.02.');
@@ -739,7 +857,7 @@ function interpretBenchmark(res){
 /* ── verdict cards: plain-language decision aids ── */
 function vTick(kind, html){
   const icon = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : kind === 'bad' ? '×' : 'i';
-  return `<li><span class="verdict-tick ${kind}">${icon}</span><span>${html}</span></li>`;
+  return `<li class="vt-${kind}"><span class="verdict-tick ${kind}">${icon}</span><span>${html}</span></li>`;
 }
 function closestApproach(panel){
   const steps = panel.steps || [];
@@ -753,8 +871,13 @@ function closestApproach(panel){
   }
   return best;
 }
-function humanRateFlags(row){
+function humanRateFlags(row, matched){
   const flags = [];
+  if(row.resolution_ok === false){
+    flags.push({text: `· cannot reject at this α (needs m ≥ ${row.m_required})`,
+      title: 'Calibration too small for a non-empty rejection region at this α.'});
+  }
+  if(matched === false) return flags;
   const hr = row.human_rate, al = row.alpha, diff = hr - al;
   const over = alphaExceeds(row.n, row.human_alerts, al);
   const farAbove = Math.abs(diff) >= 0.12 || (hr >= 2 * al && diff >= 0.03);
@@ -768,10 +891,6 @@ function humanRateFlags(row){
   } else if(farAbove){
     flags.push({text: '· far from nominal α',
       title: 'Human alert rate differs from nominal α substantially.'});
-  }
-  if(row.resolution_ok === false){
-    flags.push({text: `· cannot reject at this α (needs m ≥ ${row.m_required})`,
-      title: 'Calibration too small for a non-empty rejection region at this α.'});
   }
   return flags;
 }
@@ -801,13 +920,13 @@ function renderScreenVerdict(res){
   let badge, cls, lead, action;
   if(aAlert && bAlert){
     badge = 'flag for review'; cls = 'bad';
-    lead = `${S ? (sAlert ? 'All three inspection paths alert' : 'A and B alert; Simes does not') : 'Both constructions alert'} at α = ${res.alpha}.`;
-    ticks.push(vTick('ok', '<b>A and B agree</b> — an action crossed its bound on both inspection paths.'));
+    lead = `Flag for review: the text is statistically unusual relative to the human reference at α = ${res.alpha}.`;
+    ticks.push(vTick('warn', '<b>A and B agree</b> — an action crossed its bound on both inspection paths.'));
     action = 'Flag the document for human review. An alert is a statistical departure from the human reference, not proof of AI authorship.';
   } else if(!aAlert && !bAlert){
     if(aOk && bOk){
       badge = 'no alert'; cls = 'good';
-      lead = `${S ? (sAlert ? 'A and B clear; Simes alerts' : 'All three inspection paths clear') : 'Both constructions clear'} at α = ${res.alpha}.`;
+      lead = `No flag at α = ${res.alpha}: the text is not unusual enough to alert.`;
       ticks.push(vTick('ok', '<b>A and B agree</b> — no action crossed its bound.'));
       ticks.push(vTick('ok', `Both are <b>resolvable</b> at m = ${A.m}${A.n_active != null && A.n_active < A.n_actions ? ` (A: ${A.n_active} active actions, w = ${A.w})` : ''} (A needs ≥ ${A.m_required}, B needs ≥ ${B.m_required}).`));
       action = 'No flag at this α. Non-rejection does not certify human authorship — it means insufficient evidence to alert.';
@@ -816,7 +935,7 @@ function renderScreenVerdict(res){
       if(!bOk){ badge = badge || 'no alert (B structural)'; }
       if(!aOk && !bOk) badge = 'no alert (structural)';
       cls = 'mixed';
-      lead = `No alert on either path, but ${!aOk && !bOk ? 'neither construction' : (!aOk ? 'Construction A' : 'Construction B')} can reject at this α with m = ${A.m}.`;
+      lead = `No flag, but ${!aOk && !bOk ? 'neither construction' : (!aOk ? 'Construction A' : 'Construction B')} cannot reject at this α with m = ${A.m}; read this as unresolved, not as evidence of human authorship.`;
       if(!aOk) ticks.push(vTick('warn', `A cannot reject at this α (needs m ≥ ${A.m_required}${A.n_active != null ? `, active w = ${A.w}` : ''}); clear under A is <b>structurally unresolvable</b>.`));
       else ticks.push(vTick('ok', `A is resolvable${A.n_active != null ? ` with ${A.n_active} active action${A.n_active === 1 ? '' : 's'} (w = ${A.w})` : ''} (needs m ≥ ${A.m_required}).`));
       if(!bOk) ticks.push(vTick('warn', `B needs m ≥ <b>${B.m_required}</b> at α = ${B.alpha}; clear under B is <b>structurally unresolvable</b>.`));
@@ -881,7 +1000,7 @@ function renderScreenVerdict(res){
     ticks.push(vTick('warn', '<b>Random-window view</b> is exploratory: calibration is prefix-based, so nominal α does not apply to this window.'));
   }
   if(res.file && res.file.truncated){
-    ticks.push(vTick('info', `Document truncated to the 2,000-word cap (${res.file.n_words} of ${res.file.original_words} words scored).`));
+    ticks.push(vTick('warn', `Document truncated to the 10,000-character cap (${res.file.n_words} of ${res.file.original_words} words scored).`));
   }
   $('sv-badge').textContent = badge;
   $('sv-badge').className = 'verdict-badge ' + cls;
@@ -892,18 +1011,22 @@ function renderScreenVerdict(res){
 }
 function renderBenchmarkVerdict(res){
   const ticks = [];
+  const rows = res.rows || [];
+  const paired = res.paired || [];
+  const crossDomain = res.matched === false;
   let worst = 0;
   const push = (kind, html) => {
     ticks.push(vTick(kind, html));
     if(kind === 'bad') worst = 2;
     else if(kind === 'warn' && worst < 1) worst = 1;
   };
-  if(res.matched === false){
+
+  if(crossDomain){
     push('warn', `<b>Cross-domain run</b>: calibration on ${esc(String(res.calibration_corpus || 'unknown'))}, eval on ${esc(String(res.corpus))}. Human rates estimate α + distribution shift, not α — not a validity check.`);
   } else {
     push('ok', `Matched corpora (calibration and eval both ${esc(String(res.corpus))}): human rates check validity against nominal α.`);
   }
-  const rows = res.rows || [];
+
   const unres = rows.filter(r => r.resolution_ok === false);
   if(unres.length){
     const byC = {};
@@ -924,69 +1047,139 @@ function renderBenchmarkVerdict(res){
   } else {
     push('ok', `All rows resolvable: m = ${res.m} ≥ required for every construction × α on this run.`);
   }
-  for(const row of rows){
-    const hr = row.human_rate, al = row.alpha, diff = hr - al;
-    const over = alphaExceeds(row.n, row.human_alerts, al);
-    const far = Math.abs(diff) >= 0.12 || (hr >= 2 * al && diff >= 0.03);
-    const label = `${row.construction} α=${al}`;
-    if(over){
-      push('bad', `<b>${label}</b>: human alert rate ${(hr * 100).toFixed(1)}% (${row.human_alerts}/${row.n}) is <b>above the bound</b> — control violated beyond sampling noise.`);
-    } else if(far){
-      push('warn', `<b>${label}</b>: human alert rate ${(hr * 100).toFixed(1)}% is <b>far from nominal α=${al}</b>.`);
-    } else if(al > 0 && hr <= al * 0.5){
-      push('info', `<b>${label}</b>: human alert rate ${(hr * 100).toFixed(1)}% sits well below α=${al} (conservative, not a violation).`);
+
+  if(!crossDomain && rows.length){
+    const over = rows.filter(r => alphaExceeds(r.n, r.human_alerts, r.alpha));
+    const far = rows.filter(r => !alphaExceeds(r.n, r.human_alerts, r.alpha) && (
+      Math.abs(r.human_rate - r.alpha) >= 0.12 ||
+      (r.human_rate >= 2 * r.alpha && r.human_rate - r.alpha >= 0.03)));
+    if(over.length){
+      for(const r of over.slice(0, 2)){
+        push('bad', `<b>${r.construction} α=${r.alpha}</b>: human alert rate ${(r.human_rate * 100).toFixed(1)}% (${r.human_alerts}/${r.n}) is <b>above the bound</b> — control violated beyond sampling noise.`);
+      }
+      if(over.length > 2) push('bad', `${over.length - 2} more rows are above the bound; see the table.`);
+    } else if(far.length){
+      for(const r of far.slice(0, 2)){
+        push('warn', `<b>${r.construction} α=${r.alpha}</b>: human alert rate ${(r.human_rate * 100).toFixed(1)}% (${r.human_alerts}/${r.n}) is <b>far from nominal α=${r.alpha}</b>.`);
+      }
+      if(far.length > 2) push('warn', `${far.length - 2} more rows are far from nominal α; see the table.`);
+    } else {
+      const maxRow = rows.reduce((a, b) => b.human_rate > a.human_rate ? b : a);
+      push('ok', `Human alert rates stay inside the sampling bound on all ${rows.length} matched rows (max ${(maxRow.human_rate * 100).toFixed(1)}% at ${maxRow.construction} α=${maxRow.alpha}).`);
+      const conservative = rows.filter(r => r.alpha > 0 && r.human_rate <= r.alpha * 0.5).length;
+      if(conservative) push('info', `${conservative} of ${rows.length} rows sit at or below half of α (conservative, not a violation).`);
     }
   }
+
   const resolvable = rows.filter(r => r.resolution_ok !== false);
   if(resolvable.length){
-    let tight = null;
-    for(const r of resolvable){
-      const sep = r.ai_rate - r.human_rate;
-      if(tight === null || sep < tight.sep) tight = {row: r, sep};
-    }
-    const where = `${tight.row.construction} α=${tight.row.alpha} → ${(tight.sep * 100).toFixed(1)}pts AI−human`;
-    if(tight.sep >= 0.2) push('ok', `Separation holds on every resolvable row (tightest: ${where}).`);
-    else if(tight.sep >= 0.05) push('warn', `Weak separation on the tightest resolvable row (${where}).`);
-    else push('bad', `No usable separation on the tightest resolvable row (${where}).`);
+    const bRows = resolvable.filter(r => r.construction === 'B');
+    const pool = bRows.length ? bRows : resolvable;
+    const near05 = pool.reduce((best, r) => Math.abs(r.alpha - 0.05) < Math.abs(best.alpha - 0.05) ? r : best);
+    const sep = near05.ai_rate - near05.human_rate;
+    const where = `${near05.construction} α=${near05.alpha}: AI ${(near05.ai_rate * 100).toFixed(0)}% vs human ${(near05.human_rate * 100).toFixed(0)}% → ${(sep * 100).toFixed(1)}pts`;
+    if(crossDomain){
+      if(sep >= 0.2) push('info', `Descriptive separation on the primary row: ${where}. Calibration and eval corpora differ, so this is a stress signal, not a validity check.`);
+      else if(sep >= 0.05) push('warn', `Weak descriptive separation on the primary row: ${where}.`);
+      else push('warn', `No usable separation on the primary row: ${where}.`);
+    } else if(sep >= 0.2) push('ok', `Primary separation holds (${where}).`);
+    else if(sep >= 0.05) push('warn', `Weak primary separation (${where}).`);
+    else push('bad', `No usable primary separation (${where}).`);
   }
+
   if(res.n){
     push('info', `n = ${res.n} docs per class → rates move in ${(100 / res.n).toFixed(1)}-point steps; small n makes α proximity coarse.`);
   }
-  const aByAlpha = new Map(rows.filter(r => r.construction === 'A').map(r => [r.alpha, r]));
-  let pairedChecked = 0;
-  for(const p of (res.paired || [])){
-    const aRow = aByAlpha.get(p.alpha);
-    if(!aRow || aRow.resolution_ok === false) continue;
-    if(p.cost_ratio_B_over_A == null) continue;
-    pairedChecked++;
-    const costOk = p.cost_ratio_B_over_A <= 0.8;
-    const se = (p.power_diff_A_minus_B - p.power_diff_lower_95) / 1.644854;
-    const lowerBminusA = -(p.power_diff_A_minus_B + 1.644854 * se);
-    const powOk = lowerBminusA > -0.02;
-    if(costOk && powOk){
-      push('ok', `B-vs-A efficiency at α=${p.alpha}: B costs ${(p.cost_ratio_B_over_A * 100).toFixed(0)}% of A (≤80%) and the B−A power lower bound is ${(lowerBminusA * 100).toFixed(1)}pts (> −2pts).`);
-    } else {
-      const bits = [];
-      if(!costOk) bits.push(`B costs ${(p.cost_ratio_B_over_A * 100).toFixed(0)}% of A (need ≤80%)`);
-      if(!powOk) bits.push(`B−A power lower bound is ${(lowerBminusA * 100).toFixed(1)}pts (need > −2pts)`);
-      push('warn', `B-vs-A efficiency at α=${p.alpha}: ${bits.join('; ')}.`);
+
+  const primary = paired.filter(p => p.comparison === 'B_minus_fixed' || p.power_diff_B_minus_fixed != null);
+  const secondary = paired.filter(p => p.comparison === 'A_minus_B' || p.power_diff_A_minus_B != null);
+  const primaryPass = [], primaryFail = [], secondaryFail = [];
+  if(primary.length){
+    const parts = [];
+    for(const p of primary.slice().sort((a, b) => a.alpha - b.alpha)){
+      const diff = p.power_diff_B_minus_fixed ?? p.power_diff;
+      const lower = p.power_diff_lower_95;
+      const ratio = p.cost_ratio_B_over_fixed ?? p.cost_ratio_right_over_left;
+      if(ratio == null || lower == null) continue;
+      const costOk = ratio <= 0.8, powOk = lower > -0.02;
+      const pass = costOk && powOk;
+      (pass ? primaryPass : primaryFail).push(p.alpha);
+      const why = [];
+      if(!costOk) why.push(`cost ${(ratio * 100).toFixed(2)}% > 80%`);
+      if(!powOk) why.push(`power LB ${(lower * 100).toFixed(1)}pts ≤ −2pts`);
+      parts.push(`α=${p.alpha}: ${(ratio * 100).toFixed(2)}% of fixed cost, power LB ${(lower * 100).toFixed(1)}pts → ${pass ? 'pass' : `fail (${why.join('; ')})`}`);
+    }
+    if(parts.length){
+      if(crossDomain) push('info', `Primary B-vs-fixed (descriptive; calibration differs): ${parts.join('; ')}.`);
+      else if(primaryFail.length === parts.length) push('bad', `Primary B-vs-fixed fails at every α: ${parts.join('; ')}.`);
+      else if(primaryFail.length) push('warn', `Primary B-vs-fixed passes at α=${primaryPass.join(', ')} and fails at α=${primaryFail.join(', ')}: ${parts.join('; ')}.`);
+      else push('ok', `Primary B-vs-fixed passes at every α: ${parts.join('; ')}.`);
     }
   }
-  if(!pairedChecked){
-    push('info', 'B-vs-A efficiency check skipped: no paired α with a resolvable A at this configuration.');
+  if(secondary.length){
+    const parts = [];
+    for(const p of secondary.slice().sort((a, b) => a.alpha - b.alpha)){
+      const diff = p.power_diff_A_minus_B ?? p.power_diff;
+      const lower = p.power_diff_lower_95;
+      const ratio = p.cost_ratio_B_over_A ?? p.cost_ratio_right_over_left;
+      if(ratio == null || lower == null) continue;
+      const se = (diff - lower) / 1.644854;
+      const lowerBminusA = -(diff + 1.644854 * se);
+      const costOk = ratio <= 0.8, powOk = lowerBminusA > -0.02;
+      const pass = costOk && powOk;
+      if(!pass) secondaryFail.push(p.alpha);
+      const why = [];
+      if(!costOk) why.push(`cost ${(ratio * 100).toFixed(2)}% > 80%`);
+      if(!powOk) why.push(`B−A power LB ${(lowerBminusA * 100).toFixed(1)}pts ≤ −2pts`);
+      parts.push(`α=${p.alpha}: ${(ratio * 100).toFixed(2)}% of A cost, B−A power LB ${(lowerBminusA * 100).toFixed(1)}pts${pass ? '' : ` → fail (${why.join('; ')})`}`);
+    }
+    if(parts.length){
+      if(crossDomain) push('info', `Secondary B-vs-A (descriptive; calibration differs): ${parts.join('; ')}.`);
+      else if(secondaryFail.length === parts.length) push('warn', `Secondary B-vs-A does not clear at any α: ${parts.join('; ')}.`);
+      else if(secondaryFail.length) push('warn', `Secondary B-vs-A fails at α=${secondaryFail.join(', ')}: ${parts.join('; ')}.`);
+      else push('ok', `Secondary B-vs-A clears at every α: ${parts.join('; ')}.`);
+    }
   }
-  const badge = worst === 2 ? 'issues found' : worst === 1 ? 'mixed' : 'checks pass';
-  const cls = worst === 2 ? 'bad' : worst === 1 ? 'mixed' : 'good';
-  const lead = worst === 2
-    ? 'Validity or structure failed — fix the items below before reading power numbers.'
-    : worst === 1
-      ? 'Some checks need attention — read the items below with the table.'
-      : 'Checks pass: human rates near α, separation holds, and the B-vs-A efficiency check clears where resolvable.';
-  const action = worst === 2
-    ? 'Rerun with matching calibration/eval corpora and/or a larger m before treating AI rates as power at this configuration.'
-    : worst === 1
-      ? 'Treat aggregate rates as directional only: note which checks are flagged before drawing conclusions about detection quality.'
-      : 'Safe to read AI alert rates as empirical power for this corpus, and B’s cost vs A as a matched-error comparison.';
+  if(!primary.length && !secondary.length){
+    push('info', 'No paired efficiency comparison was produced for this run.');
+  }
+
+  let lead;
+  if(crossDomain){
+    lead = 'Cross-domain stress run: human rates and efficiency readings are descriptive, not matched-calibration validity checks.';
+  } else if(worst === 2){
+    lead = 'Validity or structure failed — fix the items below before reading power numbers.';
+  } else if(primaryFail.length && primaryPass.length){
+    lead = `Primary B-vs-fixed passes at α=${primaryPass.join(', ')} but fails at α=${primaryFail.join(', ')} — read the per-α rows, not one aggregate.`;
+  } else if(primaryFail.length){
+    lead = 'The primary B-vs-fixed criterion does not pass at this configuration — fix the flagged items before reading power numbers.';
+  } else if(secondaryFail.length && primaryPass.length){
+    lead = `Primary B-vs-fixed passes at α=${primaryPass.join(', ')}, but the secondary B-vs-A efficiency check fails at α=${secondaryFail.join(', ')}.`;
+  } else if(worst === 1){
+    lead = 'Some checks need attention — read the items below with the table.';
+  } else {
+    lead = 'Checks pass: human rates stay near α, the primary separation holds, and B-vs-fixed clears where paired rows are available.';
+  }
+
+  let action;
+  if(crossDomain){
+    action = 'Treat this as a domain-sensitivity probe. For a validity check, calibrate on this corpus and rerun; do not read human rates as α.';
+  } else if(worst === 2){
+    action = 'Rerun with matching calibration/eval corpora and/or a larger m before treating AI rates as power at this configuration.';
+  } else if(primaryFail.length && primaryPass.length){
+    action = 'Read the table by α: the primary criterion passes at some α and fails at others. Do not average a passing and a failing α into one number.';
+  } else if(primaryFail.length){
+    action = 'The primary B-vs-fixed criterion fails here; use the table to see whether cost or paired power is the binding limb, then rerun after fixing that configuration.';
+  } else if(secondaryFail.length && primaryPass.length){
+    action = 'Primary criterion passes. Report the B-vs-A secondary shortfall as a cost caveat, not as a validity problem.';
+  } else if(worst === 1){
+    action = 'Treat aggregate rates as directional only: note which checks are flagged before drawing conclusions about detection quality.';
+  } else {
+    action = 'Safe to read AI alert rates as empirical power for this corpus, and B’s cost vs A as a matched-error comparison.';
+  }
+
+  const badge = crossDomain ? 'cross-domain' : (worst === 2 ? 'issues found' : worst === 1 ? 'mixed' : 'checks pass');
+  const cls = crossDomain ? 'mixed' : (worst === 2 ? 'bad' : worst === 1 ? 'mixed' : 'good');
   $('bv-badge').textContent = badge;
   $('bv-badge').className = 'verdict-badge ' + cls;
   $('bv-lead').textContent = lead;
@@ -1074,7 +1267,7 @@ function renderPanel(res, suf){
   } else {
     num.textContent = saved + '%';
     num.className = 'savings-num ' + ((isA || isS) ? 'off' : (saved > 0 ? 'on' : 'off'));
-    $(`savings-fill-${suf}`).style.width = Math.max(2, Math.min(100, insp / full * 100)) + '%';
+    $(`savings-fill-${suf}`).style.width = Math.max(0, Math.min(100, saved)) + '%';
     $(`savings-sub-${suf}`).textContent = isA
       ? `Inspected ${insp} of ${full} tokens (full-budget baseline for the savings comparison).`
       : isS
@@ -1085,9 +1278,15 @@ function renderPanel(res, suf){
   $(`foot-${suf}`).textContent = interpretScreen(res, suf);
 }
 const MARK_COLORS = { opener:'#f59e0b', filler:'#22d3ee', jargon:'#af52de',
-  structure:'#f43f5e', meta:'#5856d6', passive:'#8e8e93', phrase:'#22d3ee', emdash:'#d6a800' };
+  structure:'#f43f5e', meta:'#5856d6', passive:'#8e8e93', phrase:'#22d3ee', emdash:'#d6a800',
+  trigger:'#ff9f0a', rare_phrase:'#bf5af2', register:'#64d2ff', formal:'#8e8e93',
+  hedge:'#ffd60a', discourse:'#5e5ce6', determiner:'#32ade6', artifact:'#ff453a',
+  typography:'#ff9f0a', cluster:'#ff9f0a' };
 const MARK_LABELS = { opener:'throat-clearing opener', filler:'filler / emphasis crutch', jargon:'business jargon',
-  structure:'formulaic structure', meta:'meta-commentary', passive:'passive construction', phrase:'AI phrasing', emdash:'em dash' };
+  structure:'formulaic structure', meta:'meta-commentary', passive:'passive construction', phrase:'AI phrasing', emdash:'em dash',
+  trigger:'Turnitout AI trigger', rare_phrase:'thesaurus phrase', register:'rare synonym', formal:'formal register',
+  hedge:'injected hedge', discourse:'rotated discourse marker', determiner:'determiner swap', artifact:'Unicode artifact',
+  typography:'unusual space', cluster:'evidence cluster' };
 
 function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
@@ -1122,11 +1321,20 @@ function renderMarked(res){
   }
   out += esc(res.text.slice(pos));
   $('marked-body').innerHTML = out;
-  $('marked-card').hidden = false;
+  $('marked-card').hidden = true;
+  $('btn-marked').textContent = 'Show style markers';
 }
 
-$('btn-marked').addEventListener('click', ()=>{ $('marked-card').hidden = false; $('marked-card').scrollIntoView({behavior:'smooth'}); });
-$('btn-marked-close').addEventListener('click', ()=>{ $('marked-card').hidden = true; });
+$('btn-marked').addEventListener('click', ()=>{
+  const card = $('marked-card');
+  card.hidden = !card.hidden;
+  $('btn-marked').textContent = card.hidden ? 'Show style markers' : 'Hide style markers';
+  if(!card.hidden) card.scrollIntoView({behavior:'smooth'});
+});
+$('btn-marked-close').addEventListener('click', ()=>{
+  $('marked-card').hidden = true;
+  $('btn-marked').textContent = 'Show style markers';
+});
 $('btn-copy-result').addEventListener('click', copyResultSummary);
 $('btn-download-result').addEventListener('click', downloadResultJson);
 
@@ -1307,10 +1515,14 @@ document.querySelectorAll('[data-interp]').forEach(card=>{
   };
   INTERP[inst.key] = inst;
   inst.tabs.forEach(btn=>{
+    btn.setAttribute('aria-pressed', btn.classList.contains('active') ? 'true' : 'false');
     btn.addEventListener('click', ()=>{
       inst.cache[inst.style] = inst.box.value;
       inst.style = btn.dataset.style;
-      inst.tabs.forEach(b=>b.classList.toggle('active', b === btn));
+      inst.tabs.forEach(b=>{
+        b.classList.toggle('active', b === btn);
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
       fillInterpret(inst);
     });
   });
@@ -1325,13 +1537,14 @@ document.querySelectorAll('[data-interp]').forEach(card=>{
       window.getSelection().removeAllRanges();
     }
     inst.copy.textContent = 'Copied';
+    if($('copy-live')) $('copy-live').textContent = 'Interpretation copied to the clipboard.';
     setTimeout(()=>{ inst.copy.textContent = 'Copy'; }, 1400);
   });
   fillInterpret(inst);   // style note shows even before a run
 });
 
 function resultSummaryText(res){
-  const lines = [`Burnwatch result · α=${res.alpha} · m=${res.m}`];
+  const lines = [`Burnwatch result · ${new Date().toLocaleString()} · α=${res.alpha} · m=${res.m}`];
   for(const key of ['A','S','B']){
     const panel = res[key];
     if(!panel) continue;
@@ -1340,7 +1553,7 @@ function resultSummaryText(res){
   }
   if(res.model) lines.push(`Model: ${res.model} · corpus: ${res.corpus || '—'}`);
   if(res.fingerprint) lines.push(`Calibration: ${res.fingerprint}`);
-  lines.push('A flag is for review, not proof of authorship.');
+  lines.push('A flag is for review, not proof of authorship; a quiet result does not prove human authorship.');
   return lines.join('\n');
 }
 async function copyResultSummary(){
@@ -1350,17 +1563,25 @@ async function copyResultSummary(){
   try{
     await navigator.clipboard.writeText(text);
     $('btn-copy-result').lastChild.textContent = ' Copied';
+    if($('copy-live')) $('copy-live').textContent = 'Result summary copied to the clipboard.';
     setTimeout(()=>{ $('btn-copy-result').lastChild.textContent = ' Copy summary'; }, 1400);
   }catch(err){ window.prompt('Copy summary:', text); }
 }
 function downloadResultJson(){
   const res = STATE.lastResult;
   if(!res) return;
-  const blob = new Blob([JSON.stringify(res, null, 2)], {type:'application/json'});
+  const payload = {
+    exported_at: new Date().toISOString(),
+    summary: resultSummaryText(res),
+    disclaimer: 'A flag is for review, not proof of authorship; a quiet result does not prove human authorship.',
+    ...res,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   a.href = url;
-  a.download = `burnwatch-result-${Date.now()}.json`;
+  a.download = `burnwatch-${stamp}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url), 1000);
 }
@@ -1384,8 +1605,8 @@ function render(res){
   $('result-source').hidden = !src;
   if(src){
     $('result-source').textContent =
-      `Source: ${src.name} · ${src.n_words} words scored` + (src.original_words && src.original_words !== src.n_words ? ` of ${src.original_words}` : '')
-      + (src.truncated ? ' · truncated to the 2,000-word cap' : '')
+      `Source: ${src.name || 'uploaded document'} · ${src.n_words} words scored` + (src.original_words && src.original_words !== src.n_words ? ` of ${src.original_words}` : '')
+      + (src.truncated ? ' · truncated to the 10,000-character cap' : '')
       + (res.sampling && res.sampling.mode === 'random_window'
         ? ` · random window from word ${res.sampling.start_word + 1} (seed ${res.sampling.seed}) · exploratory`
         : ' · first scored prefix')
@@ -1395,21 +1616,33 @@ function render(res){
 function renderSlop(sl){
   if(!sl) return;
   $('slop-report').hidden = false;
+  const layer = sl.turnitout || null;
+  const layerHard = layer ? (layer.hard_total || 0) : 0;
+  const layerSoft = layer ? (layer.soft_total || 0) : 0;
+  const baseTotal = sl.total || 0;
+  const total = (sl.combined_total != null ? sl.combined_total : baseTotal + layerHard);
+  const density = (sl.combined_density_per_100 != null ? sl.combined_density_per_100 : sl.density_per_100);
   const softBits = (sl.soft_hits && sl.soft_total > 0)
     ? Object.entries(sl.soft_hits).sort((a,b)=>b[1]-a[1]).slice(0, 3).map(([n,c])=>`${n} ×${c}`).join(', ')
     : '';
   const softNote = softBits
     ? ` Weak signals present (${softBits}), common in human writing too, counted separately.`
     : '';
-  if(sl.total > 0){
-    const hot = sl.density_per_100 >= 3;
-    $('slop-badge').textContent = `${sl.total} marker${sl.total === 1 ? '' : 's'} · ${sl.density_per_100} per 100 words`;
+  const layerNote = layerHard > 0
+    ? ` The Turnitout layer adds ${layerHard} high-confidence fingerprint${layerHard === 1 ? '' : 's'}.`
+    : '';
+  if(total > 0){
+    const hot = density >= 3;
+    const parts = [];
+    if(baseTotal) parts.push(`${baseTotal} stop-slop marker${baseTotal === 1 ? '' : 's'}`);
+    if(layerHard) parts.push(`${layerHard} Turnitout fingerprint${layerHard === 1 ? '' : 's'}`);
+    $('slop-badge').textContent = `${parts.join(' + ')} · ${density} per 100 words`;
     $('slop-badge').className = 'badge ' + (hot ? 'badge-alert' : 'badge-warn');
     $('slop-line').textContent =
-      'The text carries predictable AI phrasing from the stop-slop lexicon. This is a surface signal: '
+      'The text carries predictable AI phrasing or humanizer fingerprints. This is surface evidence: '
       + (hot ? 'the density is high enough to strengthen the alert case on its own.' : 'use it alongside the conformal p-values, not alone.')
-      + softNote;
-    const top = Object.entries(sl.hits).sort((a,b)=>b[1]-a[1]).slice(0, 10);
+      + layerNote + softNote;
+    const top = Object.entries(sl.hits || {}).sort((a,b)=>b[1]-a[1]).slice(0, 10);
     $('slop-chips').innerHTML = top.map(([rawName, count])=>{
       const name = rawName.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
       const exText = sl.examples[rawName];
@@ -1417,13 +1650,73 @@ function renderSlop(sl){
       return `<span class="meta-chip"${ex}>${name} <b>×${count}</b></span>`;
     }).join('');
   } else {
-    $('slop-badge').textContent = sl.soft_total > 0 ? 'no hard markers' : 'clean';
-    $('slop-badge').className = 'badge ' + (sl.soft_total > 0 ? 'badge-warn' : 'badge-clear');
+    const hasSoft = (sl.soft_total || 0) > 0 || layerSoft > 0;
+    $('slop-badge').textContent = hasSoft ? 'no hard markers' : 'clean';
+    $('slop-badge').className = 'badge ' + (hasSoft ? 'badge-warn' : 'badge-clear');
     $('slop-line').textContent =
       'No stop-slop style markers detected: the text avoids predictable AI phrasing, or its style falls outside the lexicon. Frontier-model prose often does; the statistical detectors carry that case.'
+      + (layerSoft > 0 ? ` The Turnitout layer reports ${layerSoft} weak signal${layerSoft === 1 ? '' : 's'}.` : '')
       + softNote;
     $('slop-chips').innerHTML = '';
   }
+  renderTurnitoutLayer(layer);
+}
+
+function ensureTurnitoutLayer(){
+  let wrap = $('turnitout-layer');
+  if(wrap) return wrap;
+  // A server that started before the template changed still serves the old
+  // cached HTML. Build the card on the client so the new panel does not
+  // break result rendering in that case.
+  const report = $('slop-report');
+  if(!report) return null;
+  wrap = document.createElement('div');
+  wrap.className = 'slop-layer';
+  wrap.id = 'turnitout-layer';
+  wrap.hidden = true;
+  wrap.innerHTML =
+    '<div class="panel-head">'
+    + '<h3 class="tagline">Evasion layer: Turnitout fingerprints</h3>'
+    + '<span class="badge" id="turnitout-badge">…</span>'
+    + '</div>'
+    + '<p class="slop-desc" id="turnitout-line" hidden></p>'
+    + '<div class="results-meta slop-chips" id="turnitout-chips"></div>';
+  report.appendChild(wrap);
+  return wrap;
+}
+
+function renderTurnitoutLayer(t){
+  const wrap = ensureTurnitoutLayer();
+  if(!wrap) return;
+  if(!t || !t.total){
+    wrap.hidden = true;
+    return;
+  }
+  const badge = $('turnitout-badge');
+  const line = $('turnitout-line');
+  const chips = $('turnitout-chips');
+  if(!badge || !line || !chips){
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  const cls = t.risk === 'high' ? 'badge-alert' : t.risk === 'moderate' ? 'badge-warn' : 'badge-clear';
+  badge.textContent = `${t.score}/100 · ${t.risk} · ${t.classification}`;
+  badge.className = 'badge ' + cls;
+  const bits = [t.summary];
+  const m = t.metrics || {};
+  if(m.evasion_hits) bits.push(`${m.evasion_hits} evasion signal${m.evasion_hits === 1 ? '' : 's'}`);
+  if(m.sentence_length && m.sentence_length.cv != null) bits.push(`sentence-length CV ${m.sentence_length.cv}`);
+  if(m.compression && m.compression.available) bits.push(`zlib ratio ${m.compression.zlib_ratio}`);
+  if(t.spans_truncated) bits.push(`${t.spans_truncated} extra highlight${t.spans_truncated === 1 ? '' : 's'} not shown`);
+  line.textContent = bits.join(' · ')
+    + ' Heuristic layer evidence: it flags humanizer fingerprints, not authorship.';
+  const top = (t.signals || []).slice(0, 10);
+  chips.innerHTML = top.map(s=>{
+    const why = [s.why || '', s.names ? `cluster: ${s.names.join(', ')}` : ''].filter(Boolean).join(' ');
+    const ex = why ? ` title="${esc(String(why))}"` : '';
+    return `<span class="meta-chip"${ex}>${esc(String(s.name))} <b>×${s.count}</b></span>`;
+  }).join('');
 }
 
 /* ── benchmark chips ── */
@@ -1454,6 +1747,7 @@ document.querySelector('.chip-grid[data-group="bino"]').addEventListener('click'
   }
   document.querySelectorAll('.chip-grid[data-group="bino"] .chip').forEach(x=>x.classList.remove('selected'));
   chip.classList.add('selected');
+  invalidateResult();
   selectModel(STATE.model, want, STATE.fast);
 });
 document.querySelector('.chip-grid[data-group="fast"]').addEventListener('click', e=>{
@@ -1469,10 +1763,14 @@ document.querySelector('.chip-grid[data-group="fast"]').addEventListener('click'
   }
   document.querySelectorAll('.chip-grid[data-group="fast"] .chip').forEach(x=>x.classList.remove('selected'));
   chip.classList.add('selected');
+  invalidateResult();
   selectModel(STATE.model, STATE.binoculars, want);
 });
 $('btn-detect').addEventListener('click', detect);
-$('btn-detect-nav').addEventListener('click', ()=>{ showTab('screen'); setTimeout(detect, 50); });
+$('btn-detect-nav').addEventListener('click', ()=>{
+  showTab('screen');
+  setTimeout(()=>{ input.scrollIntoView({behavior:'smooth', block:'center'}); input.focus({preventScroll:true}); }, 50);
+});
 $('btn-bench').addEventListener('click', runBenchmark);
 
 /* ── help mode: hotspots with process + math ───────────── */
@@ -1505,8 +1803,8 @@ const HELP_ITEMS_RESEARCH = [
     process:'How much inspection Construction B avoided by stopping early instead of reading the full budget.',
     math:'saved% = (1 − inspected/full) × 100.' },
   { sel:'#slop-report', title:'Style markers',
-    process:'Predictable AI phrasing from the stop-slop lexicon. A surface signal, never proof on its own.',
-    math:'Hard patterns enter the registered family; soft signals are reported separately and never scored.' },
+    process:'Predictable AI phrasing from the stop-slop lexicon, plus the Turnitout evasion layer: rare-register substitutions, injected hedges, rotated discourse markers, structural rewrites, and Unicode artifacts. A surface signal, never proof on its own.',
+    math:'The base slop hard patterns and the Turnitout high-confidence stream are registered actions; the layer’s soft signals are reported separately and never scored.' },
   { sel:'#interpret-card', title:'Interpretation',
     process:'A paste-ready read of the current run. Tabs switch the citation system (APA 7, MLA 9, Chicago, IEEE); the wording keeps each style\u2019s voice and in-text form. The box is editable per tab, and a fresh run regenerates all four drafts.',
     math:'The text quotes the live \u03b1, m, p-values, thresholds, and \u03b1/H_K level exactly as the panels report them.' },
@@ -1517,11 +1815,11 @@ const HELP_ITEMS_RESEARCH = [
     process:'Plain-language read of all three paths: agreement, whether each can reject at this m, the B attestation step, futility stops, and how close the run came to its bounds. A document below the validity gate shows a referral instead.',
     math:'Resolvable iff m ≥ ⌈1/(α·w)⌉−1 (A), m ≥ ⌈1/α⌉−1 (B), or m ≥ ⌈H_K/α⌉−1 (Simes); closest approach = min p/threshold (warn if ≤3×).' },
   { sel:'#benchmark', title:'Benchmark',
-    process:'Aggregate alert rates over paired human/AI documents from the Binoculars or deck-recommended corpora. It scores corpus documents from disk — the Screen text box is not involved, so no paste is required.',
-    math:'Human rate ≈ α under the null (exchangeable docs); AI rate = empirical power.' },
+    process:'Aggregate alert rates over paired human/AI documents from the Binoculars, deck-recommended, or registered candidate corpora. It scores corpus documents from disk — the Screen text box is not involved, so no paste is required.',
+    math:'Human rate ≈ α under the null (exchangeable docs); AI rate = empirical power. A run is matched only when the calibration corpus equals the evaluation corpus.' },
   { sel:'#bench-verdict', title:'Benchmark verdict',
-    process:'Aggregate checks: corpus match, structural resolution, human rates vs α, AI−human separation, and the secondary B-vs-A efficiency comparison on resolvable rows (study pass/fail is B vs fixed ll@1024).',
-    math:'Matched human rate ≈ α; separation = AI − human; study primary: B vs fixed ll@1024 (cost ≤ 0.8, power LB > −0.02); secondary: cost_B/cost_A ≤ 0.8 with B−A power lower bound > −0.02.' },
+    process:'Aggregate checks: corpus match, structural resolution, human rates vs α, primary B separation, and the primary B-vs-fixed efficiency criterion; the B-vs-A comparison is secondary. Cross-domain runs are labeled descriptive, not validity checks.',
+    math:'Matched human rate ≈ α; separation = AI − human; primary: B vs fixed ll@1024 (cost ≤ 0.8, power LB > −0.02); secondary: cost_B/cost_A ≤ 0.8 with B−A power lower bound > −0.02.' },
   { sel:'#counts-table', title:'Calibration counts',
     process:'How many calibration documents a rejection requires on the rank grid, for A, B, and Simes, plus the zero-error audit and reference-set sizes. Construction A sizes its active equal-weight subset so the requirement holds at the current m when feasible. Useful power may need more.',
     math:'A: k = ⌊α(m+1)⌋ active, m ≥ ⌈1/(α/k)⌉ − 1 · B: m ≥ ⌈1/α⌉ − 1 · Simes: m ≥ ⌈H_K/α⌉ − 1 · audit N₀ ≥ 59/299/2,995 · reference 10/α · uniformity 18,445.' },
@@ -1612,9 +1910,19 @@ function applyHelpMode(){
     const el = document.createElement('div');
     el.className = 'help-hot';
     el.textContent = '?';
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
     el.setAttribute('aria-label', `Help: ${item.title}`);
+    el.setAttribute('aria-haspopup', 'dialog');
+    el.setAttribute('aria-expanded', 'false');
     el.dataset.idx = String(idx);
     el.addEventListener('click', ev=>{ ev.stopPropagation(); showHelpTip(idx, el.getBoundingClientRect()); });
+    el.addEventListener('keydown', ev=>{
+      if(ev.key === 'Enter' || ev.key === ' '){
+        ev.preventDefault();
+        showHelpTip(idx, el.getBoundingClientRect());
+      }
+    });
     document.body.appendChild(el);
     helpHots.push({el, item});
   });
@@ -1656,6 +1964,9 @@ function positionHotspots(){
 }
 function showHelpTip(idx, rect){
   helpTipIndex = idx;
+  helpReturnFocus = document.activeElement;
+  const hot = document.querySelector(`.help-hot[data-idx="${idx}"]`);
+  if(hot) hot.setAttribute('aria-expanded', 'true');
   const item = currentHelpItems()[idx];
   $('help-tip-title').textContent = item.title;
   $('help-tip-process').textContent = item.process;
@@ -1663,6 +1974,7 @@ function showHelpTip(idx, rect){
   $('help-tip-math').hidden = !item.math;
   $('help-tip').hidden = false;
   positionHelpTip(rect);
+  $('help-tip-close').focus();
 }
 function positionHelpTip(hotRect){
   const tip = $('help-tip');
@@ -1676,8 +1988,19 @@ function positionHelpTip(hotRect){
   tip.style.left = left + 'px';
   tip.style.top = top + 'px';
 }
-function closeHelpTip(){ helpTipIndex = -1; $('help-tip').hidden = true; }
-$('help-tip-close').addEventListener('click', closeHelpTip);
+function closeHelpTip(restoreFocus = false){
+  const idx = helpTipIndex;
+  helpTipIndex = -1;
+  $('help-tip').hidden = true;
+  const hot = idx >= 0 ? document.querySelector(`.help-hot[data-idx="${idx}"]`) : null;
+  if(hot) hot.setAttribute('aria-expanded', 'false');
+  if(restoreFocus){
+    if(hot) hot.focus();
+    else if(helpReturnFocus && helpReturnFocus.focus) helpReturnFocus.focus();
+  }
+}
+let helpReturnFocus = null;
+$('help-tip-close').addEventListener('click', ()=>closeHelpTip(true));
 document.addEventListener('click', e=>{
   if(helpTipIndex >= 0 && !e.target.closest('.help-hot') && !e.target.closest('#help-tip')){
     closeHelpTip();
@@ -1686,10 +2009,46 @@ document.addEventListener('click', e=>{
 window.addEventListener('scroll', ()=>{ if(helpOn) positionHotspots(); }, {passive:true});
 window.addEventListener('resize', ()=>{ if(helpOn) positionHotspots(); });
 
+/* Keep anchor/result scrolling clear of the live sticky-nav height. */
+function syncNavHeight(){
+  const nav = document.querySelector('.app-sidebar');
+  if(nav) document.documentElement.style.setProperty('--nav-h', nav.offsetHeight + 'px');
+}
+syncNavHeight();
+window.addEventListener('resize', syncNavHeight);
+window.addEventListener('load', syncNavHeight);
+
+/* Collapse the long evidence tables on phones; keep them open on larger screens. */
+if(window.matchMedia('(max-width:640px)').matches){
+  document.querySelectorAll('.panel-steps').forEach(d=>{ d.open = false; });
+}
+
 /* ── settings ── */
-$('btn-settings').addEventListener('click', ()=>{ $('settings-modal').hidden = false; });
-$('settings-close').addEventListener('click', ()=>{ $('settings-modal').hidden = true; });
-$('settings-modal').addEventListener('click', e=>{ if(e.target === $('settings-modal')) $('settings-modal').hidden = true; });
+let settingsReturnFocus = null;
+function openSettings(){
+  settingsReturnFocus = document.activeElement;
+  $('settings-modal').hidden = false;
+  document.body.classList.add('modal-open');
+  $('settings-close').focus();
+}
+function closeSettings(){
+  $('settings-modal').hidden = true;
+  document.body.classList.remove('modal-open');
+  if(settingsReturnFocus && settingsReturnFocus.focus) settingsReturnFocus.focus();
+}
+$('btn-settings').addEventListener('click', openSettings);
+$('settings-close').addEventListener('click', closeSettings);
+$('settings-modal').addEventListener('click', e=>{ if(e.target === $('settings-modal')) closeSettings(); });
+$('settings-modal').addEventListener('keydown', e=>{
+  if(e.key === 'Escape'){ e.preventDefault(); closeSettings(); return; }
+  if(e.key !== 'Tab') return;
+  const focusable = [...$('settings-modal').querySelectorAll('button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])')]
+    .filter(el=>!el.disabled && el.offsetParent !== null);
+  if(!focusable.length) return;
+  const first = focusable[0], last = focusable[focusable.length-1];
+  if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+});
 $('help-toggle').addEventListener('change', e=>{
   helpOn = e.target.checked;
   localStorage.setItem('conformal-help', helpOn ? '1' : '0');
@@ -1733,7 +2092,7 @@ const TOUR_STEPS = [
     checkpoint:'#btn-detect' },
   { tab:'screen', target:'#results',
     title:'Two constructions, one document',
-    body:'Left: Construction A: the registered family, every action carrying its own share of α. Right: Construction B: the route with early stopping. Look at B’s chips: tokens inspected and % saved: the cost you avoided. Below the panels, the style-marker card lists stop-slop lexicon hits (a surface signal, not proof).',
+    body:'Left: Construction A: the registered family, every action carrying its own share of α. Right: Construction B: the route with early stopping. Look at B’s chips: tokens inspected and % saved: the cost you avoided. Below the panels, the style-marker card lists stop-slop and Turnitout layer hits (a surface signal, not proof).',
     waitVisible:true,
     fallbackBody:'The three verdict panels appear here after a run; if you skipped the hands-on step, press Back and click “Screen: A · Simes · B”. Look for B’s tokens-inspected chips (the savings) and the style-marker card beneath the panels.' },
   { tab:'bench', target:'#benchmark',
@@ -1822,6 +2181,7 @@ function disarmCheckpoint(){
 }
 function openTour(){
   $('tour-consent').hidden = false;
+  $('tour-start').focus();
 }
 function startTour(){
   $('tour-consent').hidden = true;
@@ -1829,22 +2189,42 @@ function startTour(){
   showTab('screen');              // spotlights target the Screen tab
   showTourStep(0);
 }
+function focusTourReturn(){
+  const ret = $('btn-tour');
+  if(ret && ret.offsetParent !== null) ret.focus();
+  else if($('btn-settings')) $('btn-settings').focus();
+}
 function endTour(){
   tourActive = false;
   tourPop.hidden = true;
   $('tour-spot').hidden = true;
   disarmCheckpoint();
+  focusTourReturn();
 }
+function trapFocusIn(container, e){
+  if(e.key !== 'Tab') return;
+  const focusable = [...container.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter(el=>!el.disabled && el.offsetParent !== null);
+  if(!focusable.length) return;
+  const first = focusable[0], last = focusable[focusable.length - 1];
+  if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+}
+['tour-consent','tour-popup'].forEach(id=>{
+  const el = $(id);
+  if(el) el.addEventListener('keydown', e=>trapFocusIn(el, e));
+});
 $('btn-tour').addEventListener('click', openTour);
-$('tour-later').addEventListener('click', ()=>{ $('tour-consent').hidden = true; });
+$('tour-later').addEventListener('click', ()=>{ $('tour-consent').hidden = true; focusTourReturn(); });
 $('tour-start').addEventListener('click', startTour);
 $('tour-skip').addEventListener('click', endTour);
 $('tour-next').addEventListener('click', ()=>{ if(tourActive) showTourStep(tourIndex + 1); });
 $('tour-prev').addEventListener('click', ()=>{ if(tourActive) showTourStep(tourIndex - 1); });
 document.addEventListener('keydown', e=>{
   if(e.key === 'Escape'){
-    if(!$('tour-consent').hidden) $('tour-consent').hidden = true;
+    if(!$('tour-consent').hidden){ $('tour-consent').hidden = true; focusTourReturn(); }
     else if(tourActive) endTour();
+    else if(helpTipIndex >= 0) closeHelpTip(true);
   }
 });
 let tourRaf = null;
@@ -1880,7 +2260,7 @@ function plotFrame(id, w, h, pad, xDom, yDom){
   svg.append(se('line', {x1:pad, y1:pad, x2:pad, y2:h-pad, stroke:'#c7c7cc', 'stroke-width':1}));
   const ticks = (v, label, isX) => {
     const t = se('text', {x: isX ? sX(v) : pad-6, y: isX ? h-pad+13 : sY(v)+3,
-      'font-size':9, fill:'#86868b', 'text-anchor': isX ? 'middle' : 'end'});
+      'font-size':9, fill:'#a1a1aa', 'text-anchor': isX ? 'middle' : 'end'});
     t.textContent = label; svg.append(t);
   };
   [xDom[0], (xDom[0]+xDom[1])/2, xDom[1]].forEach(v=>ticks(v, String(Number(v.toFixed(2))), true));

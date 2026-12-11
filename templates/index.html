@@ -3,39 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Project Burnwatch</title>
+<title>Burnwatch — AI-text screening</title>
 <meta name="csrf-token" content="{{ csrf_token }}">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to main content</a>
 
 <div class="app-shell">
-  <aside class="app-sidebar">
+  <aside class="app-sidebar" aria-label="Workspace navigation">
     <a class="nav-logo" href="#screen">
       <span class="nav-mark">B</span>
       <span class="nav-name">Burnwatch</span>
     </a>
     <div class="tab-bar" role="tablist" aria-label="Sections">
-      <button class="tab active" data-tab="screen" type="button">
+      <button class="tab active" id="tab-button-screen" data-tab="screen" type="button" role="tab" aria-selected="true" aria-controls="tab-screen">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         Screen</button>
-      <button class="tab" data-tab="bench" type="button">
+      <button class="tab" id="tab-button-bench" data-tab="bench" type="button" role="tab" aria-selected="false" aria-controls="tab-bench">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
         Benchmark</button>
-      <button class="tab" data-tab="history" type="button">
+      <button class="tab" id="tab-button-history" data-tab="history" type="button" role="tab" aria-selected="false" aria-controls="tab-history">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2M3 3l3 3"/></svg>
         History</button>
-      <button class="tab" data-tab="how" type="button">
+      <button class="tab" id="tab-button-how" data-tab="how" type="button" role="tab" aria-selected="false" aria-controls="tab-how">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h8"/></svg>
         How it works</button>
-      <button class="tab" data-tab="faq" type="button">
+      <button class="tab" id="tab-button-faq" data-tab="faq" type="button" role="tab" aria-selected="false" aria-controls="tab-faq">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.5"/><circle cx="12" cy="17.5" r=".6" fill="currentColor" stroke="none"/></svg>
         FAQ</button>
     </div>
     <div class="sidebar-actions">
-      <button class="btn btn-primary" id="btn-detect-nav" type="button">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
-        Screen</button>
+      <button class="btn btn-secondary" id="btn-detect-nav" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New screen</button>
       <button class="btn btn-secondary" id="btn-settings" type="button">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
         Settings</button>
@@ -43,26 +44,26 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
         Take the tour</button>
     </div>
-    <div class="nav-status" id="nav-status">calibration <b id="nav-cal">…</b></div>
-    <span class="sub-nav-chip" id="subnav-chip">…</span>
+    <div class="nav-status" id="nav-status" aria-live="polite">calibration <b id="nav-cal">…</b></div>
+    <span class="sub-nav-chip" id="subnav-chip" aria-live="polite">…</span>
   </aside>
-  <main class="app-content">
+  <main class="app-content" id="main-content" tabindex="-1">
 
 <!-- ============ TAB: SCREEN ============ -->
-<div class="tab-panel" id="tab-screen">
+<div class="tab-panel" id="tab-screen" role="tabpanel" aria-labelledby="tab-button-screen">
   <div class="gram-layout">
     <div class="gram-main">
   <section class="tile tile-light" id="detect">
     <div class="tile-inner hero">
       <div class="hero-copy anim-hero">
         <span class="eyebrow" hidden>Conformal text forensics</span>
-        <h1 class="hero-display">Adaptive, error-controlled screening.</h1>
+        <h1 class="hero-display">Check text for AI writing patterns.</h1>
         <p class="lead">Paste text to screen it for AI-like writing patterns. Results are flags for review, not proof of authorship.</p>
 
       </div>
       <ul class="hero-stats anim-hero" hidden>
         <li><b>3</b><span>inspection paths · A · Simes · B</span></li>
-        <li><b>K = 16</b><span>registered actions per screen</span></li>
+        <li><b>K = 20</b><span>registered actions per screen</span></li>
         <li><b>≤ α</b><span>false-alert bound on every path</span></li>
       </ul>
       <ol class="hero-stats anim-hero" style="list-style:decimal;max-width:760px">
@@ -70,40 +71,56 @@
         <li><b>2</b><span>Choose a strictness level (α)</span></li>
         <li><b>3</b><span>Click “Screen” and review the results</span></li>
       </ol>
-      <div class="input-tabs">
-        <button class="input-tab active" data-input="text" type="button">
+      <div class="input-tabs" role="tablist" aria-label="Input method">
+        <button class="input-tab active" id="input-tab-text" data-input="text" type="button" role="tab" aria-selected="true" aria-controls="input-panel-text">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
           Paste text</button>
-        <button class="input-tab" data-input="file" type="button">
+        <button class="input-tab" id="input-tab-file" data-input="file" type="button" role="tab" aria-selected="false" aria-controls="input-panel-file">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
           Upload file</button>
       </div>
 
-      <div class="input-panel" id="input-panel-text">
+      <div class="input-panel" id="input-panel-text" role="tabpanel" aria-labelledby="input-tab-text">
         <div class="input-card">
+          <label class="sr-only" for="text-input">Document text to screen</label>
           <textarea id="text-input" placeholder="Paste the text you want to screen… (at least 32 words)"></textarea>
           <div class="input-meta">
-            <span id="word-count">0 words</span>
+            <span id="word-count" aria-live="polite">0 words</span>
             <span class="caption muted-light">After pasting, choose model and strictness below, then click Screen.</span>
-            <button class="btn-link input-clear" id="btn-sample-text" type="button">Load sample</button>
-            <button class="btn-link input-clear" id="btn-clear-text" type="button">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-              Clear</button>
+            <span class="input-actions">
+              <button class="btn-link input-clear" id="btn-sample-text" type="button">Load sample</button>
+              <button class="btn-link input-clear" id="btn-clear-text" type="button">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                Clear</button>
+            </span>
           </div>
+          <p class="quick-setting">
+            <span>False-alarm rate <b id="quick-alpha">0.05</b> · balanced</span>
+            <button class="btn-link" id="btn-alpha-edit" type="button">Change</button>
+          </p>
+                <div class="detect-row" style="margin-top:12px">
+        <button class="btn btn-store-hero" id="btn-detect" type="button">Screen text</button>
+        <span class="caption muted-light">P(any alert under the null) ≤ α on each path; marginal, one-document, under document-level exchangeability — not a posterior probability or misconduct evidence.</span>
+      </div>
+                <div class="progress" id="progress" role="status" aria-live="polite" hidden>
+        <div class="progress-track" role="progressbar" aria-label="Screening progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="progress-fill"></div></div>
+        <span class="progress-label" id="progress-label"></span>
+      </div>
         </div>
       </div>
 
-      <div class="input-panel" id="input-panel-file" hidden>
+      <div class="input-panel" id="input-panel-file" role="tabpanel" aria-labelledby="input-tab-file" hidden>
       <div class="upload-card">
         <div class="upload-drop" id="upload-drop">
+          <label class="sr-only" for="file-input">Upload a document</label>
           <input type="file" id="file-input" accept=".pdf,.docx,.txt,.md" hidden>
           <p class="body">Drag a document here, or <button class="btn-link" id="btn-browse" type="button">browse</button> to upload.</p>
-          <p class="caption muted-light" style="margin-top:6px">Accepted: PDF, DOCX, TXT, MD · max 20 MB · text content only</p>
+          <p class="caption upload-cap" style="margin-top:6px">Accepted: PDF, DOCX, TXT, MD · max 20 MB · the first 10,000 characters are scored</p>
         </div>
         <div class="upload-ready" id="upload-ready" hidden>
           <span class="file-chip" id="file-chip">…</span>
           <details style="flex:1;min-width:220px">
-            <summary class="caption muted-light" style="cursor:pointer">Advanced sampling options</summary>
+            <summary class="caption sampling-summary" style="cursor:pointer">Advanced sampling options</summary>
             <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
               <label class="caption" for="file-sampling">View
                 <select id="file-sampling" class="calc-input" style="margin-left:4px;padding:6px 8px">
@@ -119,20 +136,14 @@
           <button class="btn btn-primary" id="btn-screen-file" type="button">Screen file</button>
           <button class="btn btn-secondary" id="btn-file-clear" type="button">Remove</button>
         </div>
-        <div class="progress" id="file-progress" hidden>
-          <div class="progress-track"><div class="progress-fill" id="file-fill"></div></div>
+        <div class="progress" id="file-progress" role="status" aria-live="polite" hidden>
+          <div class="progress-track" role="progressbar" aria-label="File upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="file-fill"></div></div>
           <span class="progress-label" id="file-label"></span>
         </div>
       </div>
       </div>
     </div>
   </section>
-
-
-
-
-    </div>
-    <aside class="gram-side">
   <section class="tile tile-parchment" id="constructions">
     <div class="tile-inner">
       <header class="section-head">
@@ -140,6 +151,17 @@
         <h2 class="display-md">Screen the document</h2>
 
       </header>
+      <div class="param-group">
+        <h3>False-alert level <span class="no-caps">α</span></h3>
+        <div class="chip-grid" data-group="alpha">
+          <button class="chip" data-value="0.001">0.001</button>
+          <button class="chip" data-value="0.01">0.01</button>
+          <button class="chip selected" data-value="0.05">0.05</button>
+          <button class="chip" data-value="0.1">0.1</button>
+        </div>
+        <p class="caption muted-light" id="resolution-hint">…</p>
+      </div>
+
       <details class="advanced-controls" id="advanced-controls">
         <summary>Advanced settings</summary>
         <div class="param-group" style="margin-top:20px">
@@ -150,7 +172,7 @@
         <div class="param-group" style="margin-top:24px">
           <h3>Detector family</h3>
           <div class="chip-grid" data-group="bino">
-            <button class="chip selected" data-value="0">likelihood · rank · log-rank</button>
+            <button class="chip selected" data-value="0">likelihood · rank · log-rank + style layers</button>
             <button class="chip" data-value="1">+ contrasting model (Binoculars-style)</button>
           </div>
           <div class="chip-grid" data-group="fast" style="margin-top:12px">
@@ -160,31 +182,19 @@
           <p class="caption muted-light" id="bino-hint">…</p>
         </div>
       </details>
-      <div class="param-group" style="margin-top:32px">
-        <h3>False-alert level α</h3>
-        <div class="chip-grid" data-group="alpha">
-          <button class="chip" data-value="0.001">0.001</button>
-          <button class="chip" data-value="0.01">0.01</button>
-          <button class="chip selected" data-value="0.05">0.05</button>
-          <button class="chip" data-value="0.1">0.1</button>
-        </div>
-        <p class="caption muted-light" id="resolution-hint">…</p>
-      </div>
-      <div class="detect-row" style="margin-top:32px">
-        <button class="btn btn-store-hero" id="btn-detect" type="button">Screen: A · Simes · B</button>
-        <span class="caption muted-light">P(any alert under the null) ≤ α on each path; marginal, one-document, under document-level exchangeability — not a posterior probability or misconduct evidence.</span>
-      </div>
-      <div class="progress" id="progress" hidden>
-        <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
-        <span class="progress-label" id="progress-label"></span>
-      </div>
+
     </div>
   </section>
 
 
-    </aside>
+
+
+    </div>
+
+
+
   </div>
-  <section class="tile tile-dark tile-results" id="results" hidden>
+  <section class="tile tile-dark tile-results" id="results" tabindex="-1" hidden>
     <div class="tile-inner">
       <header class="section-head section-head-row section-head-dark">
         <div class="section-head">
@@ -198,13 +208,13 @@
           <button class="btn btn-secondary" id="btn-download-result" type="button" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M4 20h16"/></svg>
             Download JSON</button>
-          <button class="btn btn-secondary" id="btn-marked" type="button" hidden>Show AI-phrasing highlights</button>
+          <button class="btn btn-secondary" id="btn-marked" type="button" hidden>Show style markers</button>
         </div>
       </header>
-      <p class="result-source" id="result-source" hidden></p>
+      <p class="result-source" id="result-source" aria-live="polite" hidden></p>
 
       <!-- decision aid: combined read of all three inspection paths -->
-      <div class="verdict-card" id="screen-verdict" hidden>
+      <div class="verdict-card" id="screen-verdict" aria-live="polite" hidden>
         <div class="verdict-head">
           <h3 class="tagline">What this result means</h3>
           <span class="verdict-badge" id="sv-badge">…</span>
@@ -214,9 +224,20 @@
         <p class="verdict-action" id="sv-action"></p>
       </div>
 
+      <!-- marked text (Grammarly-style) -->
+      <div class="marked-card" id="marked-card" hidden>
+        <div class="marked-head">
+          <h3 class="tagline">Style and cliché markers</h3>
+          <button class="btn btn-secondary" id="btn-marked-close" type="button">Close</button>
+        </div>
+        <p class="caption marked-note" style="margin-top:6px">Lexical hints, not evidence of authorship; the statistical verdict above does not use these markers.</p>
+        <div class="marked-legend" id="marked-legend" style="margin-top:14px"></div>
+        <div class="marked-body" id="marked-body" tabindex="0" role="region" aria-label="Style and cliché markers, not authorship evidence"></div>
+      </div>
+
       <div class="panel-grid">
 
-        <div class="panel">
+        <div class="panel" tabindex="0" role="region" aria-label="Construction A results">
           <div class="panel-head">
             <h3 class="tagline">Construction A</h3>
             <span class="badge" id="badge-A">…</span>
@@ -236,16 +257,21 @@
             <div class="savings-sub" id="savings-sub-A"></div>
           </div>
           <div class="results-meta" id="meta-A"></div>
+          <details class="panel-steps" open>
+          <summary>Step-by-step evidence</summary>
+          <div class="panel-table-scroll" tabindex="0" role="region" aria-label="Construction A step table">
           <table class="steps-table steps-table-a" id="table-A">
             <thead><tr>
               <th>Step</th><th>Detector</th><th>Budget</th><th>Score</th><th>p ≤ bound</th><th>Status</th>
             </tr></thead>
             <tbody id="body-A"></tbody>
           </table>
+          </div>
+          </details>
           <p class="panel-foot fine-print" id="foot-A"></p>
         </div>
 
-        <div class="panel">
+        <div class="panel" tabindex="0" role="region" aria-label="Construction B results">
           <div class="panel-head">
             <h3 class="tagline">Construction B</h3>
             <span class="badge" id="badge-B">…</span>
@@ -265,16 +291,21 @@
             <div class="savings-sub" id="savings-sub-B"></div>
           </div>
           <div class="results-meta" id="meta-B"></div>
+          <details class="panel-steps" open>
+          <summary>Step-by-step evidence</summary>
+          <div class="panel-table-scroll" tabindex="0" role="region" aria-label="Construction B step table">
           <table class="steps-table steps-table-b" id="table-B">
             <thead><tr>
               <th>Step</th><th>Detector</th><th>Budget</th><th>Score</th><th>Partial max</th><th>p ≤ bound</th><th>Status</th>
             </tr></thead>
             <tbody id="body-B"></tbody>
           </table>
+          </div>
+          </details>
           <p class="panel-foot fine-print" id="foot-B"></p>
         </div>
 
-        <div class="panel" id="panel-S">
+        <div class="panel" id="panel-S" tabindex="0" role="region" aria-label="Simes results">
           <div class="panel-head">
             <h3 class="tagline">Simes rule</h3>
             <span class="badge" id="badge-S">…</span>
@@ -294,12 +325,17 @@
             <div class="savings-sub" id="savings-sub-S"></div>
           </div>
           <div class="results-meta" id="meta-S"></div>
+          <details class="panel-steps" open>
+          <summary>Step-by-step evidence</summary>
+          <div class="panel-table-scroll" tabindex="0" role="region" aria-label="Simes step table">
           <table class="steps-table steps-table-s" id="table-S">
             <thead><tr>
               <th>Rank k</th><th>Detector</th><th>Budget</th><th>Score</th><th style="text-transform:none">p ≤ α·k/(K·H<sub>K</sub>)</th><th>Status</th>
             </tr></thead>
             <tbody id="body-S"></tbody>
           </table>
+          </div>
+          </details>
           <p class="panel-foot fine-print" id="foot-S"></p>
         </div>
 
@@ -312,7 +348,7 @@
             <h3 class="tagline">Interpretation</h3>
             <p class="interpret-sub">A paste-ready read of this run in the selected writing style. Edit freely — each tab keeps its own draft, and new runs regenerate them.</p>
           </div>
-          <div class="interpret-tabs" role="tablist" aria-label="Writing style">
+          <div class="interpret-tabs" aria-label="Writing style">
             <button class="itab active" type="button" data-style="apa">APA 7</button>
             <button class="itab" type="button" data-style="mla">MLA 9</button>
             <button class="itab" type="button" data-style="chicago">Chicago</button>
@@ -329,16 +365,6 @@
         </div>
       </div>
 
-      <!-- marked text (Grammarly-style) -->
-      <div class="marked-card" id="marked-card" hidden>
-        <div class="marked-head">
-          <h3 class="tagline">AI-phrasing highlights</h3>
-          <button class="btn btn-secondary" id="btn-marked-close" type="button">Close</button>
-        </div>
-        <div class="marked-legend" id="marked-legend" style="margin-top:14px"></div>
-        <div class="marked-body" id="marked-body"></div>
-      </div>
-
       <!-- slop report -->
       <div class="slop-report" id="slop-report" hidden>
         <div class="panel-head">
@@ -347,19 +373,27 @@
         </div>
         <p class="slop-desc" id="slop-line" hidden></p>
         <div class="results-meta slop-chips" id="slop-chips"></div>
+        <div class="slop-layer" id="turnitout-layer" hidden>
+          <div class="panel-head">
+            <h3 class="tagline">Evasion layer: Turnitout fingerprints</h3>
+            <span class="badge" id="turnitout-badge">…</span>
+          </div>
+          <p class="slop-desc" id="turnitout-line" hidden></p>
+          <div class="results-meta slop-chips" id="turnitout-chips"></div>
+        </div>
       </div>
 
     </div>
   </section>
 </div>
 
-<div class="tab-panel" id="tab-bench" hidden>
+<div class="tab-panel" id="tab-bench" role="tabpanel" aria-labelledby="tab-button-bench" hidden>
 
   <section class="tile tile-parchment" id="benchmark">
     <div class="tile-inner">
       <header class="section-head">
         <span class="eyebrow">Empirical check</span>
-        <h2 class="display-md">Benchmark on evaluation corpora</h2>
+        <h1 class="display-md">Benchmark on evaluation corpora</h1>
 
       </header>
 
@@ -373,9 +407,13 @@
           <button class="chip" data-value="raid">RAID · deck</button>
           <button class="chip" data-value="detectrl">DetectRL-X · deck</button>
           <button class="chip" data-value="realdet">RealDet · deck</button>
+          <button class="chip" data-value="beemo">Beemo · MIT</button>
+          <button class="chip" data-value="hc3">HC3 · CC-BY-SA</button>
+          <button class="chip" data-value="mage">MAGE · Apache-2.0</button>
+          <button class="chip" data-value="textsight2026">TextSight 2026</button>
         </div>
         <p class="caption muted-light" id="bench-corpus-note">
-          Deck-recommended corpora: RAID (Dugan et al. 2024), DetectRL-X (Wu et al. 2024), RealDet (Zhu et al. 2025): eligible English subsets, after access and license checks.
+          Benchmarks: RAID, DetectRL-X, RealDet, Beemo, HC3, MAGE, and TextSight 2026. Candidate corpora are loaded on first use; check the license and split audit before reporting.
         </p>
       </div>
       <div class="param-group" style="margin-top:32px">
@@ -390,11 +428,11 @@
         <button class="btn btn-store-hero" id="btn-bench" type="button">Run benchmark</button>
         <span class="caption muted-light" id="bench-hint"></span>
       </div>
-      <div class="progress" id="bench-progress" hidden>
-        <div class="progress-track"><div class="progress-fill" id="bench-fill"></div></div>
+      <div class="progress" id="bench-progress" role="status" aria-live="polite" hidden>
+        <div class="progress-track" role="progressbar" aria-label="Benchmark progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="bench-fill"></div></div>
         <span class="progress-label" id="bench-label"></span>
       </div>
-      <div class="bench-table-scroll">
+      <div class="bench-table-scroll" tabindex="0" role="region" aria-label="Benchmark results">
         <table class="bench-table" id="bench-table" hidden>
           <thead><tr><th>Construction</th><th>α</th><th>Human alert rate</th><th>AI alert rate</th><th>Mean tokens inspected (saved)</th><th>n</th></tr></thead>
           <tbody id="bench-body"></tbody>
@@ -402,7 +440,7 @@
       </div>
 
       <!-- decision aid: benchmark read -->
-      <div class="verdict-card verdict-card-light" id="bench-verdict" hidden>
+      <div class="verdict-card" id="bench-verdict" hidden>
         <div class="verdict-head">
           <h3 class="tagline">Benchmark verdict</h3>
           <span class="verdict-badge" id="bv-badge">…</span>
@@ -421,7 +459,7 @@
             <h3 class="tagline">Interpretation</h3>
             <p class="interpret-sub">A paste-ready read of this benchmark run in the selected writing style. Edit freely — each tab keeps its own draft, and a new run regenerates them.</p>
           </div>
-          <div class="interpret-tabs" role="tablist" aria-label="Writing style">
+          <div class="interpret-tabs" aria-label="Writing style">
             <button class="itab active" type="button" data-style="apa">APA 7</button>
             <button class="itab" type="button" data-style="mla">MLA 9</button>
             <button class="itab" type="button" data-style="chicago">Chicago</button>
@@ -443,13 +481,13 @@
 </div>
 
 <!-- ============ TAB: HISTORY ============ -->
-<div class="tab-panel" id="tab-history" hidden>
+<div class="tab-panel" id="tab-history" role="tabpanel" aria-labelledby="tab-button-history" hidden>
   <section class="tile tile-parchment">
     <div class="tile-inner">
       <header class="section-head section-head-row">
         <div class="section-head">
           <span class="eyebrow">Audit trail</span>
-          <h2 class="display-md">Recent runs</h2>
+          <h1 class="display-md">Recent runs</h1>
         </div>
         <button class="btn btn-secondary" id="btn-history-refresh" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
@@ -458,24 +496,24 @@
       <p class="body muted-light" style="max-width:720px;margin-top:12px">
         Decisions are stored without document text. Select a finished run to reopen its result panels.
       </p>
-      <div class="bench-table-scroll">
+      <div class="bench-table-scroll" tabindex="0" role="region" aria-label="Recent runs">
         <table class="bench-table" id="history-table">
-          <thead><tr><th>Time</th><th>Kind</th><th>Status</th><th>Model / corpus</th><th style="text-transform:none">α</th><th>Result</th><th></th></tr></thead>
+          <thead><tr><th>Time</th><th>Kind</th><th>Status</th><th>Model / corpus</th><th style="text-transform:none">α</th><th>Result</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="history-body"></tbody>
         </table>
       </div>
-      <p class="caption muted-light" id="history-note" style="margin-top:14px"></p>
+      <p class="caption muted-light" id="history-note" aria-live="polite" style="margin-top:14px"></p>
     </div>
   </section>
 </div>
 
 <!-- ============ TAB: METHOD ============ -->
-<div class="tab-panel" id="tab-how" hidden>
+<div class="tab-panel" id="tab-how" role="tabpanel" aria-labelledby="tab-button-how" hidden>
   <section class="tile tile-parchment">
     <div class="tile-inner">
       <header class="section-head">
         <span class="eyebrow">Method</span>
-        <h2 class="display-md">How it works</h2>
+        <h1 class="display-md">How it works</h1>
       </header>
       <div class="plain-only" style="max-width:760px;margin-top:14px">
         <p class="body muted-light">Burnwatch compares a document with a large set of human-written documents. It runs three checks: a fast budgeted check, a step-by-step check that can stop early, and an exhaustive ranking. If the document looks unusually different from the human reference at your chosen strictness, it is flagged for review. A flag is not proof of AI authorship, and a quiet result is not proof of human authorship.</p>
@@ -531,7 +569,7 @@
               <div class="flow-node">
                 <span class="n">03 · SCORE</span>
                 <b>Score every document once</b>
-                <i>Likelihood, rank, log-rank and slop over 128–1,024 tokens, plus the optional contrasting-model and curvature actions — one shared score map.</i>
+                <i>Likelihood, rank, log-rank, slop and Turnitout over 128–1,024 tokens, plus the optional contrasting-model and curvature actions — one shared score map.</i>
               </div>
               <div class="flow-h">→</div>
               <div class="flow-node">
@@ -543,7 +581,7 @@
           </div>
 
           <div class="flow-link">
-            <span class="flow-link-label">frozen table only · <b>cal_scores</b> (<span data-flow-m>4,000</span> × <span data-flow-k>16</span>) + <b>cal_maxima</b> — the corpus is never opened again at decision time</span>
+            <span class="flow-link-label">frozen table only · <b>cal_scores</b> (<span data-flow-m>4,000</span> × <span data-flow-k>20</span>) + <b>cal_maxima</b> — the corpus is never opened again at decision time</span>
             <span class="flow-link-arrow">▼</span>
           </div>
 
@@ -574,7 +612,7 @@
             <div class="flow-node">
               <span class="n">07 · SCORE ONCE</span>
               <b>One pass over the registered family</b>
-              <i><span data-flow-k>16</span> actions (detector × budget) share a single scoring pass; a failed action is sentineled at −∞ and adds no alert evidence.</i>
+              <i><span data-flow-k>20</span> actions (detector × budget) share a single scoring pass; a failed action is sentineled at −∞ and adds no alert evidence.</i>
             </div>
 
             <div class="flow-down"><span><b>rank</b> against the frozen table</span><span class="arrow">↓</span></div>
@@ -644,9 +682,10 @@
           <div class="route-step"><b>1,024 tokens</b><span>budget cap</span></div>
         </div>
         <p class="caption muted-light" style="margin-top:12px">
-          Current route: likelihood @ 128 → likelihood @ 256 → rank @ 512 → log-rank @ 1,024.
-          Detector family: likelihood, rank, log-rank, and the stop-slop lexicon (plus a
+          Current route: likelihood @ 128 → likelihood @ 256 → rank @ 512 → log-rank @ 1,024 → stop-slop @ 1,024 → Turnitout @ 1,024.
+          Detector family: likelihood, rank, log-rank, the stop-slop lexicon, and the Turnitout layer (plus a
           Binoculars-style contrasting-model score and Fast-DetectGPT conditional curvature when enabled).
+          The Turnitout action is registered in the calibrated family; its 0–100 display score is not itself a p-value.
           DetectGPT T5-perturbation curvature is an expensive comparator outside the default registered family (optional registered extensions: Fast-DetectGPT and Binoculars, per paper/);
           policies may skip registered actions.
         </p>
@@ -725,10 +764,12 @@
           rejection on the rank grid: useful detection power may require more data.
           Historical pilot used the full 16-action equal-weight allocation; the current default concentrates α on floor(α(m+1)) active actions.
         </p>
-        <table class="how-table" id="counts-table">
-          <thead><tr><th>Nominal α</th><th id="counts-head">A · resolution-aware allocations</th><th>B · one path rank</th><th>Simes · corrected α/H<sub>K</sub></th></tr></thead>
-          <tbody id="counts-body"></tbody>
-        </table>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Calibration counts">
+          <table class="how-table" id="counts-table">
+            <thead><tr><th>Nominal α</th><th id="counts-head">A · resolution-aware allocations</th><th>B · one path rank</th><th>Simes · corrected α/H<sub>K</sub></th></tr></thead>
+            <tbody id="counts-body"></tbody>
+          </table>
+        </div>
         <p class="caption muted-light" style="margin-top:12px" id="counts-note"></p>
         <p class="caption muted-light" style="margin-top:8px" id="counts-diag"></p>
       </div>
@@ -741,9 +782,9 @@
           U<sub>0.95</sub> = 1 − 0.05<sup>1/N₀</sup> (Clopper–Pearson).
         </p>
         <div class="calc-row">
-          <input class="calc-input" id="audit-n" type="number" min="1" value="100" placeholder="N₀">
+          <input class="calc-input" id="audit-n" type="number" min="1" value="100" placeholder="N₀" aria-label="Number of audit documents">
           <button class="btn btn-secondary" id="audit-go" type="button">Compute</button>
-          <span class="calc-output" id="audit-out">…</span>
+          <span class="calc-output" id="audit-out" role="status" aria-live="polite">…</span>
         </div>
         <p class="caption muted-light" style="margin-top:12px">
           For U<sub>0.95</sub> &lt; 0.001 the requirement is N<sub>0</sub> ≥ 2,995 zero-error
@@ -763,7 +804,7 @@
             <p class="body muted-light" style="font-size:15px">The guarantee holds for the calibration population. A new human population with distance δ shifts the bound to α + TV(P₀, P̃₀), and the empirical FPR follows it.</p>
             <div class="sim-controls">
               <span>shift δ</span>
-              <input type="range" id="ds-delta" min="0" max="2" step="0.05" value="0.5">
+              <input type="range" id="ds-delta" min="0" max="2" step="0.05" value="0.5" aria-label="Distribution shift delta">
               <b id="ds-out">…</b>
             </div>
             <svg id="ds-plot" viewBox="0 0 420 210" role="img" aria-label="Distribution shift: simulated FPR vs α plus TV bound"></svg>
@@ -775,9 +816,9 @@
             <p class="body muted-light" style="font-size:15px">A pooled marginal bound does not protect a shifted subgroup. Drag the subgroup's shift and its share of the test stream: the subgroup FPR clears α while the pooled FPR stays near it.</p>
             <div class="sim-controls">
               <span>subgroup shift</span>
-              <input type="range" id="sg-delta" min="0" max="2" step="0.05" value="0.6">
+              <input type="range" id="sg-delta" min="0" max="2" step="0.05" value="0.6" aria-label="Subgroup shift">
               <span>share π</span>
-              <input type="range" id="sg-pi" min="0" max="1" step="0.05" value="0.3">
+              <input type="range" id="sg-pi" min="0" max="1" step="0.05" value="0.3" aria-label="Subgroup share">
               <b id="sg-out">…</b>
             </div>
             <svg id="sg-plot" viewBox="0 0 420 210" role="img" aria-label="Subgroup simulation: pooled FPR vs subgroup FPR"></svg>
@@ -789,9 +830,9 @@
             <p class="body muted-light" style="font-size:15px">One-document control does not cover a collection. Screening K independent documents at level α gives a false-alert probability of 1 − (1 − α)^K across the set.</p>
             <div class="sim-controls">
               <span>documents K</span>
-              <input type="range" id="rd-k" min="1" max="50" step="1" value="10">
+              <input type="range" id="rd-k" min="1" max="50" step="1" value="10" aria-label="Number of documents">
               <span>α</span>
-              <input type="range" id="rd-alpha" min="0.01" max="0.1" step="0.005" value="0.05">
+              <input type="range" id="rd-alpha" min="0.01" max="0.1" step="0.005" value="0.05" aria-label="Alpha">
               <b id="rd-out">…</b>
             </div>
             <svg id="rd-plot" viewBox="0 0 420 210" role="img" aria-label="Repeated deployment: family-wise error vs number of documents"></svg>
@@ -803,11 +844,11 @@
             <p class="body muted-light" style="font-size:15px">A conformal rank is a p-value against the human-reference null, not a posterior probability of AI authorship. Drag the score: the two curves diverge.</p>
             <div class="sim-controls">
               <span>score x</span>
-              <input type="range" id="ip-x" min="-2.5" max="3" step="0.01" value="1.96">
+              <input type="range" id="ip-x" min="-2.5" max="3" step="0.01" value="1.96" aria-label="Score">
               <span>prior π</span>
-              <input type="range" id="ip-pi" min="0.02" max="0.5" step="0.02" value="0.1">
+              <input type="range" id="ip-pi" min="0.02" max="0.5" step="0.02" value="0.1" aria-label="Prior probability">
               <span>alt μ</span>
-              <input type="range" id="ip-mu" min="0.5" max="3" step="0.1" value="2">
+              <input type="range" id="ip-mu" min="0.5" max="3" step="0.1" value="2" aria-label="Alternative mean">
               <b id="ip-out">…</b>
             </div>
             <svg id="ip-plot" viewBox="0 0 420 210" role="img" aria-label="Interpretation: conformal p-value vs posterior probability"></svg>
@@ -818,7 +859,7 @@
       </div>
 
       <div class="how-section">
-        <h2 class="display-md">About this tool</h2>
+        <h1 class="display-md">About this tool</h1>
         <p class="body muted-light" style="max-width:760px;margin-top:12px">
           Three conformal inspection paths for adaptive within-document screening. Construction A registers a finite prefix–detector family, allocates α across weighted conformal ranks, and protects any executed subset by union bound. Construction B calibrates the complete-path maximum of a development-fixed route, so partial-path maxima are bounded by the calibrated maximum and early stopping is free. The Simes rule ranks every registered action and rejects at the first rank crossing α·k/(K·H<sub>K</sub>), exhausting the score table with no early exit. All three control the marginal probability of any false alert at level α under document-level exchangeability. Status: the reverse-aligned manuscript lives in <span class="mono">paper/</span>; a historical study report is in <span class="mono">study_report.md</span>. The designed multi-corpus evaluation study remains incomplete; this interface is the executable proof of concept.
         </p>
@@ -832,7 +873,7 @@
 </div>
 
 <!-- ============ TAB: FAQ ============ -->
-<div class="tab-panel" id="tab-faq" hidden>
+<div class="tab-panel" id="tab-faq" role="tabpanel" aria-labelledby="tab-button-faq" hidden>
   <section class="tile tile-parchment">
     <div class="tile-inner">
       <span class="eyebrow">FAQ</span>
@@ -872,7 +913,7 @@
 
         <div class="faq-item">
           <button class="faq-q" type="button">What is Construction A?<span class="caret">›</span></button>
-          <div class="faq-a">Weighted Bonferroni testing over a registered family of prefix–detector actions. Each action a gets a conformal p-value p<sub>a</sub> = (1 + #{calibration ≥ test})/(m+1) and its own error allocation α·w<sub>a</sub> with fixed weights summing to ≤ 1. Alert if any executed action satisfies p<sub>a</sub> ≤ α·w<sub>a</sub>. The union bound protects score-dependent selection within the family. Default allocations are resolution-aware: the budget is concentrated on the largest equal-weight active subset the rank grid can reject at the current m (route actions first), so Construction A fulfills its rejection requirement instead of splitting α into unreachable shares. Full-family equal weights (16 actions) would need m ≥ 319 at α=0.05 and m ≥ 1,599 at α=0.01.</div>
+          <div class="faq-a">Weighted Bonferroni testing over a registered family of prefix–detector actions. Each action a gets a conformal p-value p<sub>a</sub> = (1 + #{calibration ≥ test})/(m+1) and its own error allocation α·w<sub>a</sub> with fixed weights summing to ≤ 1. Alert if any executed action satisfies p<sub>a</sub> ≤ α·w<sub>a</sub>. The union bound protects score-dependent selection within the family. Default allocations are resolution-aware: the budget is concentrated on the largest equal-weight active subset the rank grid can reject at the current m (route actions first), so Construction A fulfills its rejection requirement instead of splitting α into unreachable shares. Full-family equal weights (20 actions) would need m ≥ 399 at α=0.05 and m ≥ 1,999 at α=0.01.</div>
         </div>
 
         <div class="faq-item">
@@ -892,7 +933,7 @@
 
         <div class="faq-item">
           <button class="faq-q" type="button">What do the calibration counts mean?<span class="caret">›</span></button>
-          <div class="faq-a">They are rank-feasibility minima: the smallest conformal rank is 1/(m+1), so rejection requires m ≥ ⌈1/(α·w<sub>a</sub>)⌉ − 1 for A, m ≥ ⌈1/α⌉ − 1 for B, and m ≥ ⌈H<sub>K</sub>/α⌉ − 1 for Simes at the corrected level (H<sub>K</sub> the K-th harmonic number; K = 16 gives 67 at α = 0.05 and 338 at α = 0.01). Meeting the count permits rejection on the rank grid; it does not guarantee useful detection power: a score must also actually attain the minimum rank. The counts table in "Method" shows whether the current calibration m satisfies them.</div>
+          <div class="faq-a">They are rank-feasibility minima: the smallest conformal rank is 1/(m+1), so rejection requires m ≥ ⌈1/(α·w<sub>a</sub>)⌉ − 1 for A, m ≥ ⌈1/α⌉ − 1 for B, and m ≥ ⌈H<sub>K</sub>/α⌉ − 1 for Simes at the corrected level (H<sub>K</sub> the K-th harmonic number; K = 20 gives 71 at α = 0.05 and 359 at α = 0.01). Meeting the count permits rejection on the rank grid; it does not guarantee useful detection power: a score must also actually attain the minimum rank. The counts table in "Method" shows whether the current calibration m satisfies them.</div>
         </div>
 
         <div class="faq-item">
@@ -922,7 +963,7 @@
 
         <div class="faq-item">
           <button class="faq-q" type="button">Which models and detectors are used?<span class="caret">›</span></button>
-          <div class="faq-a">The scoring model is selectable in the Screen tab: gpt2, gpt2-medium, gpt2-large, Qwen2.5-1.5B, Pythia-1.4B, or SmolLM2-1.7B, each with its own cached calibration (first use builds it, ~5–10 minutes at the default m = 4,000). The detector family is likelihood, rank, and log-rank, with an optional Binoculars-style contrasting-model detector (observer vs. performer) and an optional Fast-DetectGPT conditional-curvature detector (reference/scoring pair, analytic discrepancy). The constructions are detector-agnostic; DetectGPT T5-perturbation curvature remains an expensive comparator outside the default registered family (optional registered extensions are Fast-DetectGPT and Binoculars, per the operational protocol in <span class="mono">paper/</span>). Human calibration corpora: IMDB, Binoculars cc_news / cnn / pubmed, or the deck-recommended RAID, DetectRL-X, and RealDet.</div>
+          <div class="faq-a">The scoring model is selectable in the Screen tab: gpt2, gpt2-medium, gpt2-large, Qwen2.5-1.5B, Pythia-1.4B, or SmolLM2-1.7B, each with its own cached calibration (first use builds it, ~5–10 minutes at the default m = 4,000). The detector family is likelihood, rank, log-rank, the stop-slop lexicon, and the Turnitout layer, with an optional Binoculars-style contrasting-model detector (observer vs. performer) and an optional Fast-DetectGPT conditional-curvature detector (reference/scoring pair, analytic discrepancy). The constructions are detector-agnostic; DetectGPT T5-perturbation curvature remains an expensive comparator outside the default registered family (optional registered extensions are Fast-DetectGPT and Binoculars, per the operational protocol in <span class="mono">paper/</span>). Human calibration corpora: IMDB, Binoculars cc_news / cnn / pubmed, or the deck-recommended RAID, DetectRL-X, and RealDet.</div>
         </div>
 
         <div class="faq-item">
@@ -947,7 +988,7 @@
 
         <div class="faq-item">
           <button class="faq-q" type="button">What does the upload "random contiguous window" option do?<span class="caret">›</span></button>
-          <div class="faq-a">By default an uploaded file is scored on its <b>first scored prefix</b> (the first 2,000 words, then the first 1,024 tokens the detectors read) — the view the calibration bundles are built for. The <b>random contiguous window</b> option instead picks a contiguous slice from anywhere in the full extracted document, using the seed you enter (or an auto-generated one). The result shows the seed and starting word so the same window can be reproduced exactly, and the audit record stores the sampling configuration. One caveat: the current conformal calibration is prefix-based, so random-window p-values are <b>exploratory</b> — they do not carry the nominal α guarantee until calibration is rebuilt with the same sampling policy.</div>
+          <div class="faq-a">By default an uploaded file is scored on its <b>first scored prefix</b> (the first 10,000 characters, then the first 1,024 tokens the detectors read) — the view the calibration bundles are built for. The <b>random contiguous window</b> option instead picks a contiguous slice from anywhere in the full extracted document, using the seed you enter (or an auto-generated one). The result shows the seed and starting word so the same window can be reproduced exactly, and the audit record stores the sampling configuration. One caveat: the current conformal calibration is prefix-based, so random-window p-values are <b>exploratory</b> — they do not carry the nominal α guarantee until calibration is rebuilt with the same sampling policy.</div>
         </div>
 
         <div class="faq-item">
@@ -976,7 +1017,7 @@
         <p class="caption muted-light" style="margin-top:4px">Hide explanatory copy, hints, panel footers, and the interpretation card. Keep the controls and results.</p>
       </div>
       <label class="switch">
-        <input type="checkbox" id="clean-toggle" checked>
+        <input type="checkbox" id="clean-toggle" checked aria-label="Clean, minimal UI">
         <span class="slider"></span>
       </label>
     </div>
@@ -986,7 +1027,7 @@
         <p class="caption muted-light" style="margin-top:4px">Show formal terms, formulas, and the full method/FAQ details. Off gives plain-language explanations.</p>
       </div>
       <label class="switch">
-        <input type="checkbox" id="research-toggle">
+        <input type="checkbox" id="research-toggle" aria-label="Research language">
         <span class="slider"></span>
       </label>
     </div>
@@ -996,7 +1037,7 @@
         <p class="caption muted-light" style="margin-top:4px">Show contextual hotspots. Off by default; hidden on narrow screens.</p>
       </div>
       <label class="switch">
-        <input type="checkbox" id="help-toggle">
+        <input type="checkbox" id="help-toggle" aria-label="Help mode">
         <span class="slider"></span>
       </label>
     </div>
@@ -1006,9 +1047,9 @@
 </div>
 
 <!-- help tooltip -->
-<div class="help-tip" id="help-tip" hidden>
+<div class="help-tip" id="help-tip" role="dialog" aria-labelledby="help-tip-title" tabindex="-1" hidden>
   <div class="help-tip-head">
-    <h5 id="help-tip-title" style="font-size:15px;font-weight:600;letter-spacing:-.25px"></h5>
+    <h2 id="help-tip-title" style="font-size:15px;font-weight:600;letter-spacing:-.25px"></h2>
     <button class="help-close" id="help-tip-close" type="button" aria-label="Close">✕</button>
   </div>
   <p class="body muted-light" id="help-tip-process" style="font-size:13.5px;margin-top:8px;line-height:1.5"></p>
@@ -1044,8 +1085,8 @@
       <span class="tour-progress" id="tour-progress">Step 1 of 8</span>
       <button class="tour-close" id="tour-skip" type="button" aria-label="Exit tour">✕</button>
     </div>
-    <h4 id="tour-title" style="font-size:17px;font-weight:600;letter-spacing:-.374px;margin-top:10px"></h4>
-    <p class="body muted-light" id="tour-body" style="font-size:15px;margin-top:8px"></p>
+    <h4 id="tour-title" aria-live="polite" style="font-size:17px;font-weight:600;letter-spacing:-.374px;margin-top:10px"></h4>
+    <p class="body muted-light" id="tour-body" aria-live="polite" style="font-size:15px;margin-top:8px"></p>
     <div class="tour-actions" style="margin-top:20px">
       <button class="btn btn-secondary" id="tour-prev" type="button" hidden>Back</button>
       <span style="flex:1"></span>
@@ -1060,19 +1101,19 @@
   <div class="footer-inner">
     <div class="footer-cols">
       <div>
-        <h4>Method</h4>
+        <h2>Method</h2>
         <a href="https://arxiv.org/abs/2301.11305" target="_blank" rel="noopener">DetectGPT paper</a>
         <a href="https://github.com/eric-mitchell/detect-gpt" target="_blank" rel="noopener">Reference implementation</a>
         <a href="https://arxiv.org/abs/2401.12070" target="_blank" rel="noopener">Binoculars paper</a>
       </div>
       <div>
-        <h4>Local setup</h4>
+        <h2>Local setup</h2>
         <span>Scoring model · <span id="foot-model">…</span></span>
         <span>Corpus · <span id="foot-cal">…</span></span>
         <span>Device · <span id="foot-device">…</span></span>
       </div>
       <div>
-        <h4>Run</h4>
+        <h2>Run</h2>
         <span>Calibration is cached to disk</span>
         <span>One screening at a time</span>
         <span>Model loads on first request</span>
@@ -1097,5 +1138,6 @@ window.BURNWATCH_CSRF = "{{ csrf_token }}";
 </script>
 <script src="/static/store.js"></script>
 <script src="/static/app.js"></script>
+<div class="sr-only" id="copy-live" role="status" aria-live="polite"></div>
 </body>
 </html>

@@ -48,7 +48,7 @@ freezing lemma that connects document-level exchangeability to score-level
 exchangeability, an exact \(n=m+1\) p-value identity, and a finite-path
 measurability argument. The rank inequality itself is standard
 \cite{bates2023}; the contribution here is the corrected proof and the audit.
-A Lean~4 core in the paper project checks thirteen declarations, all depending
+A Lean~4 core in the paper project checks fourteen declarations, all depending
 only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}.
 The guarantee is marginal over calibration draws, for one document at a time,
 conditional on development-frozen scores and routing. It is not a
@@ -641,8 +641,8 @@ declaration's axiom set and fails on \texttt{sorryAx},
 \texttt{measurableSet\_pathAlert}, \texttt{pathwise\_rank\_superuniform},
 \texttt{pathwise\_rank\_superuniform\_outer}, \texttt{runningMax},
 \texttt{pathwise\_runningMax\_superuniform}, \texttt{union\_bound\_weighted},
-\texttt{constructionA\_superuniform}.
-\item \texttt{Main.lean}: the axiom audit over all thirteen declarations.
+\texttt{constructionA\_superuniform}, \texttt{constructionA\_executed\_superuniform}.
+\item \texttt{Main.lean}: the axiom audit over all fourteen declarations.
 \end{itemize}
 \end{sloppypar}
 
@@ -656,9 +656,9 @@ The build prints the following transcript (the live line breaks depend on the
 pretty-printer width; the gate normalizes whitespace before matching):
 {\footnotesize
 \begin{verbatim}
-SteinGate commit: b0da94c811c671bd2ced564ef30f87ab7c808e40
-Mathlib revision: bbcd1968ee6950abe88b85dba6995da346c4b2a8
-Lean toolchain:  leanprover/lean4:v4.34.0-rc2
+SteinGate commit: a80957bc2ee31fc4687393513dfc06767c8e2d6a
+Mathlib revision: fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+Lean toolchain:  leanprover/lean4:v4.36.0
 
 'SteinGate.AIDetector.card_filter_upperRank_le' depends on
   axioms: [propext, Classical.choice, Quot.sound]
@@ -671,6 +671,8 @@ Lean toolchain:  leanprover/lean4:v4.34.0-rc2
 'SteinGate.AIDetector.union_bound_weighted' depends on
   axioms: [propext, Classical.choice, Quot.sound]
 'SteinGate.AIDetector.constructionA_superuniform' depends on
+  axioms: [propext, Classical.choice, Quot.sound]
+'SteinGate.AIDetector.constructionA_executed_superuniform' depends on
   axioms: [propext, Classical.choice, Quot.sound]
 'SteinGate.AIDetector.upperRank_eq_one_add_calibration' depends on
   axioms: [propext, Classical.choice, Quot.sound]
@@ -687,7 +689,7 @@ Lean toolchain:  leanprover/lean4:v4.34.0-rc2
 'SteinGate.AIDetector.pathwise_runningMax_superuniform' depends on
   axioms: [propext, Classical.choice, Quot.sound]
 
-Axiom audit passed: 13 declarations, all on
+Axiom audit passed: 14 declarations, all on
 [propext, Classical.choice, Quot.sound].
 \end{verbatim}
 }
@@ -760,7 +762,7 @@ should add the conditional exchangeability sentence supplied by
 Lemma~\ref{lem:freeze}; the proposition statement already contains the
 measurability, finite-horizon, and freezing conditions, so this is a
 presentation gap rather than a missing hypothesis. The Lean~4 core checks
-thirteen declarations with only the standard axioms and a build-time audit gate.
+fourteen declarations with only the standard axioms and a build-time audit gate.
 
 The result is deliberately narrow. It is marginal over calibration draws, for
 one document at a time, conditional on development-frozen scores, routing,

@@ -96,6 +96,32 @@ class ScreenAWeightTests(unittest.TestCase):
                 weights={actions[0]: 0.8, actions[1]: 0.8})
 
 
+class ConstructionVariantsTests(unittest.TestCase):
+    def test_sparse_a_uses_the_fixed_sparse_weights(self):
+        bundle = _synthetic_bundle(m=99)
+        text = " ".join(["word"] * 200)
+        res = conformal.screen_a(
+            text, bundle, 0.5, pre=_all_above_pre(),
+            weights=conformal.SPARSE_A_WEIGHTS)
+        self.assertTrue(res["alert"])
+        self.assertEqual(res["n_active"], len(conformal.SPARSE_A_WEIGHTS))
+        self.assertLessEqual(res["actions_executed"], len(conformal.SPARSE_A_WEIGHTS))
+
+    def test_b_full_calibrates_the_full_family_maximum(self):
+        bundle = _synthetic_bundle(m=99)
+        text = " ".join(["word"] * 200)
+        res = conformal.screen_b_full(text, bundle, 0.5, pre=_all_above_pre())
+        self.assertTrue(res["alert"])
+        self.assertEqual(res["construction"], "B_full")
+        self.assertAlmostEqual(res["complete_max"], 10.0)
+
+    def test_b_full_does_not_alert_on_low_scores(self):
+        bundle = _synthetic_bundle(m=99)
+        text = " ".join(["word"] * 200)
+        res = conformal.screen_b_full(text, bundle, 0.5, pre=_all_above_pre(-10.0))
+        self.assertFalse(res["alert"])
+
+
 class PairedAnalysisTests(unittest.TestCase):
     def test_identical_vectors_give_zero_difference(self):
         out = conformal.paired_difference_ci([1, 0, 1, 0], [1, 0, 1, 0])
@@ -187,8 +213,8 @@ class EvaluateCellsTests(unittest.TestCase):
             bundle, humans, ais, ("A", "B"), (0.5,), score_fn=_stub_actions)
         by_key = {(r["construction"], r["alpha"]): r for r in rows}
         # per-document means (human + ai docs summed, divided by 2n):
-        # LOW human: A scores the full 16-action family; HIGH ai: A stops at 1
-        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_actions"], 8.5)
+        # LOW human: A scores the full 20-action family; HIGH ai: A stops at 1
+        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_actions"], 10.5)
         # B: LOW futility-stops at step 1, HIGH alerts at step 1
         self.assertAlmostEqual(by_key[("B", 0.5)]["mean_actions"], 1.0)
 
@@ -202,9 +228,9 @@ class EvaluateCellsTests(unittest.TestCase):
         by_key = {(r["construction"], r["alpha"]): r for r in rows}
         a = by_key[("A", 0.5)]
         b = by_key[("B", 0.5)]
-        # alpha=0.5, m=99: full family (16) is feasible (needs 31)
-        self.assertEqual(a["a_n_active"], 16)
-        self.assertEqual(a["m_required"], 31)
+        # alpha=0.5, m=99: full family (20) is feasible (needs 39)
+        self.assertEqual(a["a_n_active"], 20)
+        self.assertEqual(a["m_required"], 39)
         self.assertTrue(a["resolution_ok"])
         self.assertEqual(b["m_required"], 1)
         self.assertTrue(b["resolution_ok"])
@@ -251,11 +277,22 @@ class BenchmarkMeansTests(unittest.TestCase):
         rows, _, _detail = conformal.evaluate_cells(
             bundle, humans, ais, ("A", "B"), (0.5,), score_fn=_stub_actions)
         by_key = {(r["construction"], r["alpha"]): r for r in rows}
-        # LOW human (201 words): A runs 16 steps, inspects 201 tokens;
-        # HIGH ai: A stops at 1 step, inspects 201 tokens
-        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_tokens_inspected"], 201.0)
-        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_actions"], 8.5)
+        # LOW human (201 tokens): A runs the full active set, so its last
+        # budget is 1024 and it inspects all 201 tokens; HIGH ai stops at
+        # step 1 (budget 128), so the per-document mean is (201+128)/2.
+        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_tokens_inspected"], 165.0, delta=1.0)
+        self.assertAlmostEqual(by_key[("A", 0.5)]["mean_actions"], 10.5)
         self.assertAlmostEqual(by_key[("B", 0.5)]["mean_actions"], 1.0)
+
+    def test_a_cost_reflects_the_last_executed_budget(self):
+        bundle = _synthetic_bundle(m=99)
+        doc = _words("HIGH", *["word"] * 200)
+        res = conformal.screen_a(
+            doc, bundle, 0.5, pre=_stub_actions(doc),
+            weights={("ll", 128): 1.0})
+        self.assertTrue(res["alert"])
+        self.assertEqual(res["tokens_inspected"], 128)
+        self.assertGreater(res["tokens_saved_pct"], 0)
 
     def test_savings_never_exceeds_100_percent(self):
         bundle = _synthetic_bundle(m=99)
@@ -361,6 +398,26 @@ class ApiValidationTests(unittest.TestCase):
                                  "file": (io.BytesIO(b"word " * 30), "doc.txt")},
                            content_type="multipart/form-data")
         self.assertEqual(resp.status_code, 400)
+
+    def test_detect_rejects_text_over_ten_thousand_characters(self):
+        import app as web_app
+        client = web_app.app.test_client()
+        text = "word " * 2200  # 11,000 characters, above the 10,000 cap
+        resp = client.post("/api/detect", json={"text": text})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("10,000", resp.get_json()["error"])
+
+    def test_detect_accepts_ten_thousand_characters(self):
+        import app as web_app
+        old = dict(web_app.calibration_state)
+        web_app.calibration_state.update(status="downloading", detail="test")
+        try:
+            client = web_app.app.test_client()
+            text = "word " * 2000  # 10,000 characters exactly
+            resp = client.post("/api/detect", json={"text": text})
+            self.assertEqual(resp.status_code, 409)
+        finally:
+            web_app.calibration_state.clear(); web_app.calibration_state.update(old)
 
     def test_detect_blocks_during_download_phase(self):
         import app as web_app
@@ -482,8 +539,8 @@ class SimesScreenTests(unittest.TestCase):
         self.assertEqual(res["construction"], "Simes")
         self.assertTrue(res["alert"])
         # every rank is 1/(m+1) = 0.01 here, so the crossing is the first k
-        # with level*k/K >= 0.01 (level = alpha/H_16)
-        self.assertEqual(res["reject_rank"], 11)
+        # with level*k/K >= 0.01 (level = alpha/H_K)
+        self.assertEqual(res["reject_rank"], 15)
         self.assertEqual(len(res["steps"]), bundle.n_actions)
         ps = [s["p"] for s in res["steps"]]
         self.assertEqual(ps, sorted(ps))
@@ -519,7 +576,8 @@ class SimesScreenTests(unittest.TestCase):
         self.assertEqual(uncorrected["reject_rank"], 4)
         self.assertLess(uncorrected["reject_rank"], corrected["reject_rank"])
         # under exchangeability alone only alpha/H_K carries the guarantee
-        self.assertAlmostEqual(corrected["level"], 0.05 / conformal.harmonic(16))
+        self.assertAlmostEqual(corrected["level"],
+                               0.05 / conformal.harmonic(bundle.n_actions))
         self.assertAlmostEqual(uncorrected["level"], 0.05)
         self.assertEqual(uncorrected["m_required"], conformal.resolution_b(0, 0.05))
 
@@ -550,7 +608,7 @@ class AttestationTests(unittest.TestCase):
         text = " ".join(["word"] * 200)
         # alerts on the first step, but the complete maximum is attained at 4
         res = conformal.screen_b(text, bundle, 0.01,
-                                 pre=_route_pre([0.5, 0.6, 0.7, 4.0, 2.0]))
+                                 pre=_route_pre([0.5, 0.6, 0.7, 4.0, 2.0, 0.5]))
         self.assertTrue(res["alert"])
         self.assertEqual(len(res["steps"]), 1)
         self.assertEqual(res["attested_at"], 4)
@@ -561,7 +619,7 @@ class AttestationTests(unittest.TestCase):
         bundle = _synthetic_bundle(m=99)
         text = " ".join(["word"] * 200)
         res = conformal.screen_b(text, bundle, 0.05,
-                                 pre=_route_pre([-np.inf] * 5))
+                                 pre=_route_pre([-np.inf] * 6))
         self.assertFalse(res["alert"])
         self.assertIsNone(res["attested_at"])
         self.assertIsNone(res["complete_max"])
@@ -582,34 +640,35 @@ class CalibrationDiagnosticTests(unittest.TestCase):
 
     def test_replay_reports_maxima_and_attestation(self):
         maxima, g_values, n_exec, attested = self._replay([
-            [-np.inf] * 5,                       # empty route
-            [1.0, 2.0, 3.0, 0.5, 0.5],           # attains at step 3
-            [1.0, 1.0, 1.0, 1.0, 1.0],           # tie from step 1
-            [5.0, 0.1, 0.1, 0.1, 0.1],           # attains at step 1
+            [-np.inf] * 6,                       # empty route
+            [1.0, 2.0, 3.0, 0.5, 0.5, 0.5],      # attains at step 3
+            [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],      # tie from step 1
+            [5.0, 0.1, 0.1, 0.1, 0.1, 0.1],      # attains at step 1
         ])
         self.assertTrue(np.isneginf(maxima[0]))
         self.assertEqual(attested[0], -1)
         self.assertEqual(n_exec[0], 1)          # empty route futility-stops at step 1
         self.assertAlmostEqual(maxima[1], 3.0)
         self.assertEqual(attested[1], 2)
-        self.assertTrue(np.all(n_exec[1:] == 5))
+        self.assertTrue(np.all(n_exec[1:] == 6))
 
     def test_max_share_sums_to_route_coverage(self):
         maxima, g_values, n_exec, attested = self._replay([
-            [-np.inf] * 5,
-            [1.0, 2.0, 3.0, 0.5, 0.5],
-            [1.0, 1.0, 1.0, 1.0, 1.0],
-            [5.0, 0.1, 0.1, 0.1, 0.1],
+            [-np.inf] * 6,
+            [1.0, 2.0, 3.0, 0.5, 0.5, 0.5],
+            [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            [5.0, 0.1, 0.1, 0.1, 0.1, 0.1],
         ])
         share = conformal.route_max_share(g_values, maxima, n_exec, attested)
         self.assertEqual(len(share), len(conformal.DEFAULT_ROUTE))
-        # 4 routes: one empty, one single-step attainment, one five-way tie
+        # 4 routes: one empty, one single-step attainment, one six-way tie
         self.assertAlmostEqual(share[2], 0.50)   # step 3 attains once + the tie
         self.assertAlmostEqual(share[0], 0.50)   # step 1 attains once + the tie
         self.assertAlmostEqual(share[1], 0.25)   # tie only
         self.assertAlmostEqual(share[3], 0.25)
         self.assertAlmostEqual(share[4], 0.25)
-        self.assertAlmostEqual(float(share.sum()), 1.75)
+        self.assertAlmostEqual(share[5], 0.25)
+        self.assertAlmostEqual(float(share.sum()), 2.0)
 
     def test_bundle_diagnostics_expose_empty_routes_and_bottleneck(self):
         nA = len(conformal._all_actions())

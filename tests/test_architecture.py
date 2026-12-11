@@ -47,6 +47,22 @@ class CalibrationManifestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 conformal.CalibrationBundle.load(path)
 
+    def test_mondrian_strata_survive_a_roundtrip(self):
+        nA = len(conformal.active_detectors()) * len(conformal.BUDGETS)
+        strata = np.tile(np.array([0, 1]), 50)[:99]
+        bundle = conformal.CalibrationBundle(
+            cal_scores=np.zeros((99, nA)), cal_maxima=np.zeros(99),
+            g_mu=np.zeros(nA), g_sigma=np.ones(nA), futility_thr=-1.0,
+            n_dev=10, m=99, cal_strata=strata,
+            stratum_edges=(128, 512))
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "cal.npz")
+            bundle.save(path)
+            loaded = conformal.CalibrationBundle.load(path)
+            self.assertTrue(loaded.verify_manifest())
+            np.testing.assert_array_equal(loaded.cal_strata, strata)
+            self.assertEqual(loaded.stratum_edges, (128, 512))
+
 
 class JobStoreTests(unittest.TestCase):
     def test_job_is_pollable_immediately(self):
